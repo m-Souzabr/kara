@@ -4,6 +4,7 @@ import json
 
 from fastapi import APIRouter, Depends, HTTPException
 from fastapi.responses import FileResponse
+from pydantic import BaseModel
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
@@ -129,6 +130,37 @@ def retry_song(song_id: str, session: Session = Depends(get_session)) -> schemas
     session.commit()
     pipeline.enqueue(song.id)
     return schemas.song_out(song)
+
+
+class LyricsText(BaseModel):
+    text: str
+
+
+@router.post("/{song_id}/lyrics")
+def save_pasted_lyrics(song_id: str, body: LyricsText, session: Session = Depends(get_session)) -> schemas.SongDetail:
+    """Save pasted lyrics and align them to the vocals stem with Whisper."""
+    from ..services import lyrics_step
+
+    song = _get_or_404(session, song_id)
+    if song.status != "ready":
+        raise UserFacingError("A música ainda não está pronta.")
+    if not body.text.strip():
+        raise UserFacingError("Cole a letra da música.")
+    song.lyrics_plain = body.text.strip()
+    session.commit()  # keep the pasted text even if alignment fails (no re-paste needed)
+    lyrics_step.align_plain_lyrics(session, song, "manual_aligned")
+    return schemas.song_detail(song)
+
+
+@router.post("/{song_id}/lyrics/transcribe")
+def transcribe_lyrics(song_id: str, session: Session = Depends(get_session)) -> schemas.SongDetail:
+    from ..services import lyrics_step
+
+    song = _get_or_404(session, song_id)
+    if song.status != "ready":
+        raise UserFacingError("A música ainda não está pronta.")
+    lyrics_step.transcribe_as_lyrics(session, song)
+    return schemas.song_detail(song)
 
 
 @router.post("/{song_id}/lyrics/search")

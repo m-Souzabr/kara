@@ -33,6 +33,7 @@ interface PlayerState {
   setLyricsOffset: (ms: number) => void
   refreshSong: () => Promise<void>
   findLyricsAgain: () => Promise<void>
+  applySong: (song: SongDetail) => void
   close: () => void
 }
 
@@ -134,6 +135,10 @@ export const usePlayer = create<PlayerState>((set, get) => ({
   async refreshSong() {
     const id = get().song?.id
     if (id) set({ song: await getSong(id) })
+  },
+
+  applySong(song) {
+    set({ song })
   },
 
   async findLyricsAgain() {

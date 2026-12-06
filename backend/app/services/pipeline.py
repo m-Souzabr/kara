@@ -15,7 +15,7 @@ from ..config import settings
 from ..errors import UserFacingError
 from ..models import Song
 from . import audio_utils, settings_store, youtube
-from .lyrics_step import run_lyrics_step
+from .lyrics_step import needs_alignment, run_aligning_step, run_lyrics_step
 from .replicate_client import STEMS, ReplicateClient
 
 log = logging.getLogger("karaoke.pipeline")
@@ -55,8 +55,10 @@ class Pipeline:
         self._downloader = downloader
         self._probe = probe
         # Steps appended by later stages (lyrics, aligning, analyzing).
-        self.extra_steps: list[tuple[str, Callable[[Session, Song], None]]] = [
-            ("lyrics", run_lyrics_step),
+        # (name, function, optional predicate deciding whether the step applies)
+        self.extra_steps: list[tuple[str, Callable[[Session, Song], None], Callable[[Song], bool] | None]] = [
+            ("lyrics", run_lyrics_step, None),
+            ("aligning", run_aligning_step, needs_alignment),
         ]
 
     # -- lifecycle ---------------------------------------------------------
@@ -98,7 +100,9 @@ class Pipeline:
                 self._download(song)
                 self._set_step(session, song, "separating")
                 self._separate(session, song)
-                for name, func in self.extra_steps:
+                for name, func, applies in self.extra_steps:
+                    if applies is not None and not applies(song):
+                        continue
                     self._set_step(session, song, name)
                     func(session, song)
             except UserFacingError as exc:

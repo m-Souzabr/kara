@@ -2,6 +2,7 @@ import { ArrowLeft, Loader2 } from 'lucide-react'
 import { useEffect, useMemo } from 'react'
 import { Link, useParams } from 'react-router-dom'
 import { LyricsView } from '@/components/player/LyricsView'
+import { LyricsActions } from '@/components/player/LyricsActions'
 import { LyricsOffset } from '@/components/player/LyricsOffset'
 import { Button } from '@/components/ui/button'
 import { MixPanel } from '@/components/player/MixPanel'
@@ -66,11 +67,17 @@ export function Player() {
           <div className="grid h-full place-items-center gap-3 p-6 text-center text-muted-foreground">
             <p>{t.player.noLyrics}</p>
             <Button variant="secondary" onClick={() => void findLyricsAgain().catch(() => undefined)}>{t.player.searchLyricsAgain}</Button>
+            <LyricsActions song={song} />
           </div>
         )}
       </div>
       {song.lyrics_warning && <p className="text-center text-sm text-warning">{song.lyrics_warning}</p>}
-      {!!song.lyrics?.length && <LyricsOffset />}
+      {!!song.lyrics?.length && (
+        <div className="flex flex-wrap items-center justify-center gap-6">
+          <LyricsOffset />
+          <LyricsActions song={song} withTranscribe={false} />
+        </div>
+      )}
       <Transport position={position} duration={engine.duration} />
       <MixPanel />
       <p className="text-center text-xs text-muted-foreground">{t.player.shortcuts}</p>

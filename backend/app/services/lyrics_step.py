@@ -8,8 +8,10 @@ from collections.abc import Callable
 from sqlalchemy.orm import Session
 
 from ..models import Song
-from . import lyrics_lrclib
+from ..errors import UserFacingError
+from . import lyrics_lrclib, whisper_client
 from .lrc_parser import parse_lrc
+from .lyrics_align import WEAK_COVERAGE, WEAK_WARNING, Word, align_lines, split_lyrics, words_to_lines
 
 log = logging.getLogger("karaoke.lyrics")
 
@@ -44,3 +46,68 @@ def run_lyrics_step(session: Session, song: Song, finder: Callable = lyrics_lrcl
         song.lyrics_plain = result.plain  # aligned by the `aligning` step (stage 4)
         song.lyrics_source = "none"
     session.commit()
+
+
+WHISPER_ONLY_WARNING = "Letra gerada por transcrição automática; pode conter erros."
+
+
+def _song_folder(song_id: str):  # noqa: ANN202
+    from .pipeline import song_dir
+
+    return song_dir(song_id)
+
+
+def _get_words(song: Song, transcriber: Callable[..., list[Word]]) -> list[Word]:
+    """Whisper words for the vocals stem, cached on disk."""
+    folder = _song_folder(song.id)
+    cached = whisper_client.load_cached_words(folder)
+    if cached is not None:
+        return cached
+    words = transcriber(folder / "vocals.mp3", song.language, song.duration_sec)
+    whisper_client.save_cached_words(folder, words)
+    return words
+
+
+def align_plain_lyrics(
+    session: Session, song: Song, source: str, transcriber: Callable[..., list[Word]] = whisper_client.transcribe_words
+) -> None:
+    """Align `song.lyrics_plain` to the vocals stem. Raises UserFacingError on API trouble."""
+    lines = split_lyrics(song.lyrics_plain or "")
+    if not lines:
+        raise UserFacingError("A letra está vazia.")
+    words = _get_words(song, transcriber)
+    aligned, coverage = align_lines(lines, words, song.duration_sec)
+    song.lyrics_json = json.dumps(aligned, ensure_ascii=False)
+    song.lyrics_source = source
+    song.lyrics_warning = WEAK_WARNING if coverage < WEAK_COVERAGE else None
+    session.commit()
+
+
+def transcribe_as_lyrics(
+    session: Session, song: Song, transcriber: Callable[..., list[Word]] = whisper_client.transcribe_words
+) -> None:
+    words = _get_words(song, transcriber)
+    lines = words_to_lines(words)
+    if not lines:
+        raise UserFacingError("Não foi possível reconhecer letra nesta música.")
+    song.lyrics_json = json.dumps(lines, ensure_ascii=False)
+    song.lyrics_plain = "\n".join(line["text"] for line in lines)
+    song.lyrics_source = "whisper_only"
+    song.lyrics_warning = WHISPER_ONLY_WARNING
+    session.commit()
+
+
+def needs_alignment(song: Song) -> bool:
+    return bool(song.lyrics_plain) and not song.lyrics_json
+
+
+def run_aligning_step(session: Session, song: Song, transcriber: Callable[..., list[Word]] = whisper_client.transcribe_words) -> None:
+    """Pipeline step: never fails the song (missing key / network => ready without synced lyrics)."""
+    if not needs_alignment(song):
+        return
+    try:
+        align_plain_lyrics(session, song, "lrclib_plain_aligned", transcriber)
+    except UserFacingError as exc:
+        log.warning("Alignment failed for %s: %s", song.id, exc.message)
+        song.lyrics_warning = f"Letra encontrada, mas não foi possível sincronizá-la: {exc.message}"
+        session.commit()
