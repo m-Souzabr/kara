@@ -29,3 +29,13 @@ export function noteNameToMidi(text: string): number | null {
 }
 
 export const formatRange = (low: number, high: number) => `${midiToNoteName(low)} – ${midiToNoteName(high)}`
+
+/** "Fá# menor" shifted by +2 semitones -> "Sol# menor". Returns the input if it cannot be parsed. */
+export function transposeKeyName(key: string, semitones: number): string {
+  const m = /^(\S+)\s+(maior|menor)$/.exec(key.trim())
+  const idx = m ? NOTE_NAMES_PT.indexOf(m[1] as (typeof NOTE_NAMES_PT)[number]) : -1
+  if (!m || idx < 0) return key
+  return `${NOTE_NAMES_PT[(((idx + semitones) % 12) + 12) % 12]} ${m[2]}`
+}
+
+export const formatShift = (n: number) => (n > 0 ? `+${n}` : String(n))

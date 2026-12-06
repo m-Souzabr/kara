@@ -9,6 +9,7 @@ import { MixPanel } from '@/components/player/MixPanel'
 import { Transport } from '@/components/player/Transport'
 import { CountdownScreen } from '@/components/CountdownScreen'
 import { EndScreen } from '@/components/EndScreen'
+import { PitchPanel } from '@/components/player/PitchPanel'
 import { QueuePanel } from '@/components/player/QueuePanel'
 import { Progress } from '@/components/ui/progress'
 import { engine } from '@/audio/engine'
@@ -105,6 +106,7 @@ export function Player() {
       )}
       <Transport position={position} duration={duration} />
       <MixPanel />
+      <PitchPanel />
       <QueuePanel />
       <p className="text-center text-xs text-muted-foreground">{t.player.shortcuts}</p>
     </section>

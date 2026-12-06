@@ -30,6 +30,7 @@ interface PlayerState {
   playing: boolean
   mix: Mix
   lyricsOffsetMs: number
+  pitchShift: number
   muted: Record<StemName, boolean>
 
   // Playlist queue
@@ -49,6 +50,7 @@ interface PlayerState {
   toggleMute: (stem: StemName) => void
   applyPreset: (name: PresetName) => void
   setLyricsOffset: (ms: number) => void
+  setPitchShift: (semitones: number) => void
   refreshSong: () => Promise<void>
   findLyricsAgain: () => Promise<void>
   applySong: (song: SongDetail) => void
@@ -69,6 +71,7 @@ interface PlayerState {
 const NOT_MUTED: Record<StemName, boolean> = { vocals: false, drums: false, bass: false, other: false }
 let saveTimer: ReturnType<typeof setTimeout> | undefined
 let offsetTimer: ReturnType<typeof setTimeout> | undefined
+let pitchTimer: ReturnType<typeof setTimeout> | undefined
 /** Only the current and the next song are kept in memory. */
 let preload: { id: string; promise: Promise<LoadedSong> } | null = null
 /** Incremented by every load so an older, slower open() can't clobber a newer one. */
@@ -95,6 +98,7 @@ export const usePlayer = create<PlayerState>((set, get) => ({
   playing: false,
   mix: { vocals: 0, drums: 1, bass: 1, other: 1 },
   lyricsOffsetMs: 0,
+  pitchShift: 0,
   muted: NOT_MUTED,
   playlistId: null,
   queue: [],
@@ -128,7 +132,8 @@ export const usePlayer = create<PlayerState>((set, get) => ({
       engine.load(loaded)
       engine.onEnded = () => get().handleEnded()
       pushMixToEngine(song.mix, NOT_MUTED)
-      set({ song, mix: song.mix, lyricsOffsetMs: song.lyrics_offset_ms, loadState: 'ready' })
+      set({ song, mix: song.mix, lyricsOffsetMs: song.lyrics_offset_ms, pitchShift: song.pitch_shift_semitones, loadState: 'ready' })
+      void engine.setPitchSemitones(song.pitch_shift_semitones).catch(() => undefined)
       if (opts?.autoplay) {
         await engine.play()
         set({ playing: engine.playing })
@@ -183,6 +188,16 @@ export const usePlayer = create<PlayerState>((set, get) => ({
     if (!song) return
     clearTimeout(offsetTimer)
     offsetTimer = setTimeout(() => void patchSong(song.id, { lyrics_offset_ms: ms }).catch(() => undefined), 500)
+  },
+
+  setPitchShift(semitones) {
+    const { song } = get()
+    const next = Math.max(-12, Math.min(12, Math.round(semitones)))
+    set({ pitchShift: next })
+    void engine.setPitchSemitones(next).catch(() => undefined)
+    if (!song) return
+    clearTimeout(pitchTimer)
+    pitchTimer = setTimeout(() => void patchSong(song.id, { pitch_shift_semitones: next }).catch(() => undefined), 500)
   },
 
   async refreshSong() {

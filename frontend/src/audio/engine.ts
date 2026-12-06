@@ -6,6 +6,8 @@
  * the same call with the same `when`, so stems never drift. Pause/resume use
  * context.suspend()/resume(), which freezes currentTime for every source.
  */
+import { SoundTouchNode } from '@soundtouchjs/audio-worklet'
+import processorUrl from '@soundtouchjs/audio-worklet/processor?url'
 import type { StemName } from '@/api/songs'
 import { stemUrl } from '@/api/songs'
 
@@ -56,6 +58,8 @@ export class AudioEngine {
   private startOffset = 0
   private volumes: Record<StemName, number> = { vocals: 0, drums: 1, bass: 1, other: 1 }
   private muted: Record<StemName, boolean> = { vocals: false, drums: false, bass: false, other: false }
+  private semitones = 0
+  private stReady: Promise<SoundTouchNode> | null = null
   playing = false
   onEnded: (() => void) | null = null
 
@@ -141,6 +145,42 @@ export class AudioEngine {
   setMuted(stem: StemName, muted: boolean): void {
     this.muted[stem] = muted
     this.applyGain(stem)
+  }
+
+  /** AudioWorklet is required for the pitch shifter; without it the rest of the player still works. */
+  get pitchSupported(): boolean {
+    return typeof AudioWorkletNode !== 'undefined'
+  }
+
+  get pitchSemitones(): number {
+    return this.semitones
+  }
+
+  /**
+   * Transpose without changing tempo. Applied once, after the four stems are summed.
+   * With 0 the shifter is bypassed entirely (no quality loss). Works during playback.
+   */
+  async setPitchSemitones(semitones: number): Promise<void> {
+    this.semitones = semitones
+    if (semitones === 0 || !this.pitchSupported) {
+      this.setPitchNode(null)
+      return
+    }
+    const node = await this.ensureSoundTouch()
+    if (this.semitones !== semitones) return // superseded while the worklet was loading
+    node.pitchSemitones.value = semitones
+    this.setPitchNode(node)
+  }
+
+  private ensureSoundTouch(): Promise<SoundTouchNode> {
+    this.stReady ??= (async () => {
+      const ctx = getAudioContext()
+      await SoundTouchNode.register(ctx, processorUrl)
+      const node = new SoundTouchNode({ context: ctx })
+      node.connect(ctx.destination)
+      return node
+    })()
+    return this.stReady
   }
 
   /** Insert (or remove with null) a node between master and destination, e.g. the pitch shifter. */

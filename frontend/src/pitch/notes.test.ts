@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { formatRange, hzToMidi, midiToHz, midiToNoteName, noteNameToMidi } from './notes'
+import { formatRange, formatShift, hzToMidi, midiToHz, midiToNoteName, noteNameToMidi, transposeKeyName } from './notes'
 
 describe('notes', () => {
   it('converts Hz to MIDI', () => {
@@ -32,4 +32,16 @@ describe('notes', () => {
     for (const bad of ['', 'xx4', 'Dó', '4', 'Dó4x']) expect(noteNameToMidi(bad)).toBeNull()
   })
   it('formats ranges', () => expect(formatRange(40, 57)).toBe('Mi2 – Lá3'))
+  it('transposes key names', () => {
+    expect(transposeKeyName('Fá# menor', 2)).toBe('Sol# menor')
+    expect(transposeKeyName('Si maior', 1)).toBe('Dó maior')
+    expect(transposeKeyName('Dó maior', -1)).toBe('Si maior')
+    expect(transposeKeyName('Dó maior', -13)).toBe('Si maior')
+    expect(transposeKeyName('desconhecido', 3)).toBe('desconhecido')
+  })
+  it('formats shifts with a sign', () => {
+    expect(formatShift(2)).toBe('+2')
+    expect(formatShift(-3)).toBe('-3')
+    expect(formatShift(0)).toBe('0')
+  })
 })

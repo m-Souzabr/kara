@@ -4,7 +4,7 @@ import { TooltipProvider } from '@/components/ui/tooltip'
 import { t } from '@/i18n/pt-BR'
 import { cn } from '@/lib/utils'
 import { Library } from '@/pages/Library'
-import { Placeholder } from '@/pages/Placeholder'
+import { MyVoice } from '@/pages/MyVoice'
 import { PlaylistDetail } from '@/pages/PlaylistDetail'
 import { Playlists } from '@/pages/Playlists'
 import { Player } from '@/pages/Player'
@@ -44,7 +44,7 @@ export default function App() {
             <Route path="/tocar/:id" element={<Player />} />
             <Route path="/playlists" element={<Playlists />} />
             <Route path="/playlists/:id" element={<PlaylistDetail />} />
-            <Route path="/minha-voz" element={<Placeholder title={t.myVoice.title} />} />
+            <Route path="/minha-voz" element={<MyVoice />} />
             <Route path="/configuracoes" element={<Settings />} />
           </Routes>
         </main>
