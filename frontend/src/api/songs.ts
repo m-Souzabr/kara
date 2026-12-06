@@ -69,3 +69,4 @@ export interface SongDetail extends Song {
 }
 
 export const getSong = (id: string) => api<SongDetail>(`/songs/${id}`)
+export const searchLyricsAgain = (id: string) => api<SongDetail>(`/songs/${id}/lyrics/search`, { method: 'POST' })

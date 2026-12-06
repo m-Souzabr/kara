@@ -15,6 +15,7 @@ from ..config import settings
 from ..errors import UserFacingError
 from ..models import Song
 from . import audio_utils, settings_store, youtube
+from .lyrics_step import run_lyrics_step
 from .replicate_client import STEMS, ReplicateClient
 
 log = logging.getLogger("karaoke.pipeline")
@@ -54,7 +55,9 @@ class Pipeline:
         self._downloader = downloader
         self._probe = probe
         # Steps appended by later stages (lyrics, aligning, analyzing).
-        self.extra_steps: list[tuple[str, Callable[[Session, Song], None]]] = []
+        self.extra_steps: list[tuple[str, Callable[[Session, Song], None]]] = [
+            ("lyrics", run_lyrics_step),
+        ]
 
     # -- lifecycle ---------------------------------------------------------
     def start(self) -> None:

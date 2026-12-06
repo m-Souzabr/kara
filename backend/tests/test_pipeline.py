@@ -34,7 +34,9 @@ def make_pipeline(calls, fail_download=False):
         calls.append(("DL", url))
 
     factory = lambda: ReplicateClient("tok", "ryan5453/demucs", client=httpx.Client(transport=httpx.MockTransport(replicate_mock(calls))), sleep=lambda _: None)  # noqa: E731
-    return Pipeline(replicate_factory=factory, downloader=downloader, probe=lambda p: 100.0)
+    p = Pipeline(replicate_factory=factory, downloader=downloader, probe=lambda p: 100.0)
+    p.extra_steps = []  # lyrics/analysis steps are tested separately, never over the network
+    return p
 
 
 def add_song(database, **kw):
@@ -82,6 +84,7 @@ def test_missing_token_marks_error_in_portuguese(database):
 
     sid = add_song(database)
     p = Pipeline(replicate_factory=factory, downloader=lambda u, f: (f.mkdir(parents=True, exist_ok=True), (f / "source.mp3").write_bytes(MP3)), probe=lambda p: 100.0)
+    p.extra_steps = []
     p.run_song(sid)
     with database.session_factory()() as s:
         song = s.get(Song, sid)

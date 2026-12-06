@@ -131,6 +131,20 @@ def retry_song(song_id: str, session: Session = Depends(get_session)) -> schemas
     return schemas.song_out(song)
 
 
+@router.post("/{song_id}/lyrics/search")
+def search_lyrics_again(song_id: str, session: Session = Depends(get_session)) -> schemas.SongDetail:
+    """Retry the LRCLIB lookup (e.g. after a network failure)."""
+    from ..services.lyrics_step import run_lyrics_step
+
+    song = _get_or_404(session, song_id)
+    if song.status != "ready":
+        raise UserFacingError("A música ainda não está pronta.")
+    if song.lyrics_source != "none":
+        raise UserFacingError("Esta música já tem letra.")
+    run_lyrics_step(session, song)
+    return schemas.song_detail(song)
+
+
 @router.get("/{song_id}/stems/{stem}")
 def get_stem(song_id: str, stem: str, session: Session = Depends(get_session)) -> FileResponse:
     if stem not in STEMS:

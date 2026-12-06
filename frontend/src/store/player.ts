@@ -1,5 +1,5 @@
 import { create } from 'zustand'
-import { getSong, patchSong, type SongDetail, type StemName } from '@/api/songs'
+import { getSong, patchSong, searchLyricsAgain, type SongDetail, type StemName } from '@/api/songs'
 import { engine, loadSongBuffers } from '@/audio/engine'
 
 export type Mix = Record<StemName, number>
@@ -21,6 +21,7 @@ interface PlayerState {
   progress: number
   playing: boolean
   mix: Mix
+  lyricsOffsetMs: number
   muted: Record<StemName, boolean>
   open: (id: string, opts?: { autoplay?: boolean }) => Promise<void>
   togglePlay: () => Promise<void>
@@ -29,11 +30,15 @@ interface PlayerState {
   setVolume: (stem: StemName, value: number) => void
   toggleMute: (stem: StemName) => void
   applyPreset: (name: PresetName) => void
+  setLyricsOffset: (ms: number) => void
+  refreshSong: () => Promise<void>
+  findLyricsAgain: () => Promise<void>
   close: () => void
 }
 
 const NOT_MUTED: Record<StemName, boolean> = { vocals: false, drums: false, bass: false, other: false }
 let saveTimer: ReturnType<typeof setTimeout> | undefined
+let offsetTimer: ReturnType<typeof setTimeout> | undefined
 
 /** Mix changes are saved per song, debounced (~500 ms). */
 function scheduleSave(songId: string, mix: Mix) {
@@ -55,6 +60,7 @@ export const usePlayer = create<PlayerState>((set, get) => ({
   progress: 0,
   playing: false,
   mix: { vocals: 0, drums: 1, bass: 1, other: 1 },
+  lyricsOffsetMs: 0,
   muted: NOT_MUTED,
 
   async open(id, opts) {
@@ -71,7 +77,7 @@ export const usePlayer = create<PlayerState>((set, get) => ({
       engine.load(loaded)
       engine.onEnded = () => set({ playing: false })
       pushMixToEngine(song.mix, NOT_MUTED)
-      set({ song, mix: song.mix, loadState: 'ready' })
+      set({ song, mix: song.mix, lyricsOffsetMs: song.lyrics_offset_ms, loadState: 'ready' })
       if (opts?.autoplay) await get().togglePlay()
     } catch (e) {
       set({ loadState: 'error', loadError: (e as Error).message })
@@ -115,6 +121,24 @@ export const usePlayer = create<PlayerState>((set, get) => ({
     pushMixToEngine(next, NOT_MUTED)
     set({ mix: next, muted: NOT_MUTED })
     if (song) scheduleSave(song.id, next)
+  },
+
+  setLyricsOffset(ms) {
+    const { song } = get()
+    set({ lyricsOffsetMs: ms })
+    if (!song) return
+    clearTimeout(offsetTimer)
+    offsetTimer = setTimeout(() => void patchSong(song.id, { lyrics_offset_ms: ms }).catch(() => undefined), 500)
+  },
+
+  async refreshSong() {
+    const id = get().song?.id
+    if (id) set({ song: await getSong(id) })
+  },
+
+  async findLyricsAgain() {
+    const id = get().song?.id
+    if (id) set({ song: await searchLyricsAgain(id) })
   },
 
   close() {
