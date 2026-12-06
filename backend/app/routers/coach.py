@@ -6,12 +6,13 @@ from datetime import datetime, timezone
 
 from fastapi import APIRouter, Depends, Request
 from fastapi.responses import FileResponse
+from pydantic import BaseModel, Field
 from sqlalchemy.orm import Session
 
 from ..config import settings
 from ..db import get_session
 from ..errors import UserFacingError
-from ..models import CoachTake, Song
+from ..models import CoachExerciseRun, CoachTake, Song
 from ..services.coach import takes as coach_takes
 from ..services.pipeline_paths import song_dir
 from ..services.profiles import resolve_profile
@@ -30,7 +31,7 @@ def _summary(take: CoachTake, song: Song | None = None) -> dict:
         "id": take.id, "profile_id": take.profile_id, "song_id": take.song_id,
         "song_title": song.title if song else None, "song_artist": song.artist if song else None,
         "start": take.start_s, "end": take.end_s, "pitch_shift": take.pitch_shift,
-        "latency_ms": take.latency_ms, "calibrated": bool(take.calibrated),
+        "latency_ms": take.latency_ms, "calibrated": bool(take.calibrated), "speed": take.speed or 1.0,
         "status": take.status, "error": take.error, "score": take.score,
         "skills": metrics.get("skills"), "created_at": _utc(take.created_at),
     }
@@ -53,15 +54,19 @@ async def create_take(
     pitch_shift: int = 0,
     latency_ms: int = 0,
     calibrated: bool = False,
+    speed: float = 1.0,
     session: Session = Depends(get_session),
 ) -> dict:
-    """Body: the take as WAV (mono). `start` is the song time of its first sample, already latency-corrected."""
+    """Body: the take as WAV (mono). `start` is the song time of its first sample, already latency-corrected;
+    `end` is the song time of its last one (at `speed` < 1 the recording is longer than end - start)."""
     resolve_profile(session, profile_id)
     song = session.get(Song, song_id)
     if song is None:
         raise UserFacingError("Música não encontrada.", 404)
     if song.status != "ready" or not (song_dir(song_id) / "vocals.mp3").exists():
         raise UserFacingError("A música ainda não está pronta.")
+    if not 0.5 <= speed <= 1.5:
+        raise UserFacingError("Velocidade inválida.")
     if not (0 <= end - start <= (song.duration_sec or 0) + 10) or end - start < 2:
         raise UserFacingError("Gravação curta demais: cante pelo menos alguns segundos.")
     body = await request.body()
@@ -71,7 +76,7 @@ async def create_take(
         raise UserFacingError("Formato de gravação inválido (esperado WAV).")
     take = CoachTake(
         profile_id=profile_id, song_id=song_id, start_s=start, end_s=end, pitch_shift=max(-12, min(12, pitch_shift)),
-        latency_ms=max(0, min(2000, latency_ms)), calibrated=int(calibrated),
+        latency_ms=max(0, min(2000, latency_ms)), calibrated=int(calibrated), speed=speed,
     )
     session.add(take)
     session.commit()
@@ -116,3 +121,48 @@ def delete_take(take_id: int, session: Session = Depends(get_session)) -> None:
     session.delete(take)
     session.commit()
     coach_takes.delete_files(take_id)
+
+
+class ExerciseIn(BaseModel):
+    profile_id: int
+    song_id: str | None = None
+    kind: str = Field(min_length=1, max_length=40)
+    level: int = Field(default=1, ge=1, le=10)
+    score: int = Field(ge=0, le=100)
+    passed: bool = False
+    details: dict = {}
+
+
+def _exercise_out(run: CoachExerciseRun) -> dict:
+    return {
+        "id": run.id, "profile_id": run.profile_id, "song_id": run.song_id, "kind": run.kind, "level": run.level,
+        "score": run.score, "passed": bool(run.passed), "details": json.loads(run.details_json or "{}"),
+        "created_at": _utc(run.created_at),
+    }
+
+
+@router.post("/exercises", status_code=201)
+def save_exercise(body: ExerciseIn, session: Session = Depends(get_session)) -> dict:
+    resolve_profile(session, body.profile_id)
+    if body.song_id is not None and session.get(Song, body.song_id) is None:
+        raise UserFacingError("Música não encontrada.", 404)
+    details = json.dumps(body.details, ensure_ascii=False)
+    if len(details) > 20_000:
+        raise UserFacingError("Detalhes do exercício grandes demais.")
+    run = CoachExerciseRun(
+        profile_id=body.profile_id, song_id=body.song_id, kind=body.kind, level=body.level,
+        score=body.score, passed=int(body.passed), details_json=details,
+    )
+    session.add(run)
+    session.commit()
+    return _exercise_out(run)
+
+
+@router.get("/exercises")
+def list_exercises(profile_id: int, kind: str | None = None, limit: int = 100, session: Session = Depends(get_session)) -> list[dict]:
+    """Newest first."""
+    query = session.query(CoachExerciseRun).filter(CoachExerciseRun.profile_id == profile_id)
+    if kind is not None:
+        query = query.filter(CoachExerciseRun.kind == kind)
+    rows = query.order_by(CoachExerciseRun.created_at.desc(), CoachExerciseRun.id.desc()).limit(max(1, min(limit, 500)))
+    return [_exercise_out(r) for r in rows]

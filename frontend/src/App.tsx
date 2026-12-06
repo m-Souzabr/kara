@@ -6,6 +6,7 @@ import { TooltipProvider } from '@/components/ui/tooltip'
 import { t } from '@/i18n/pt-BR'
 import { cn } from '@/lib/utils'
 import { Coach } from '@/pages/Coach'
+import { CoachDrills } from '@/pages/CoachDrills'
 import { CoachSong } from '@/pages/CoachSong'
 import { JamPlay } from '@/pages/JamPlay'
 import { JamSetup } from '@/pages/JamSetup'
@@ -60,6 +61,7 @@ export default function App() {
             <Route path="/jam" element={<JamSetup />} />
             <Route path="/jam/jogo" element={<JamPlay />} />
             <Route path="/coach" element={<Coach />} />
+            <Route path="/coach/treino" element={<CoachDrills />} />
             <Route path="/coach/:songId" element={<CoachSong />} />
             <Route path="/minha-voz" element={<MyVoice />} />
             <Route path="/configuracoes" element={<Settings />} />

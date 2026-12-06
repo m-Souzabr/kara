@@ -41,13 +41,32 @@ export interface Recording {
 export interface LiveFrame {
   level: number
   midi: number | null
+  /** AudioContext time the frame describes (centre of the analysis window). */
+  t: number
 }
 
 export interface Recorder {
+  /** Everything recorded since `fromCtxTime` (AudioContext time); older audio is dropped. Keeps recording. */
+  cut: (fromCtxTime: number) => Recording
   stop: () => Recording
 }
 
-export async function startRecorder(onFrame?: (frame: LiveFrame) => void): Promise<Recorder> {
+function join(chunks: { t: number; d: Float32Array }[], rate: number, from: number): Recording {
+  const kept = chunks.filter((c) => c.t + c.d.length / rate > from)
+  if (!kept.length) return { samples: new Float32Array(0), sampleRate: rate, startCtxTime: from }
+  const skip = Math.max(0, Math.round((from - kept[0].t) * rate))
+  const total = kept.reduce((n, c) => n + c.d.length, 0) - skip
+  const samples = new Float32Array(Math.max(0, total))
+  let at = 0
+  kept.forEach((c, i) => {
+    const part = i === 0 ? c.d.subarray(Math.min(skip, c.d.length)) : c.d
+    samples.set(part, at)
+    at += part.length
+  })
+  return { samples, sampleRate: rate, startCtxTime: kept[0].t + skip / rate }
+}
+
+export async function startRecorder(onFrame?: (frame: LiveFrame) => void, intervalMs = 50): Promise<Recorder> {
   const stream = await navigator.mediaDevices.getUserMedia({
     audio: { echoCancellation: false, noiseSuppression: false, autoGainControl: false, channelCount: 1 },
   })
@@ -60,11 +79,9 @@ export async function startRecorder(onFrame?: (frame: LiveFrame) => void): Promi
   sink.gain.value = 0 // keeps the worklet pulled by the graph without playing the mic back
   source.connect(node).connect(sink).connect(ctx.destination)
 
-  const chunks: Float32Array[] = []
-  let first: number | null = null
+  let chunks: { t: number; d: Float32Array }[] = []
   node.port.onmessage = (e: MessageEvent<{ t: number; d: Float32Array }>) => {
-    first ??= e.data.t
-    chunks.push(e.data.d)
+    chunks.push({ t: e.data.t, d: e.data.d })
   }
 
   const analyser = ctx.createAnalyser()
@@ -79,11 +96,17 @@ export async function startRecorder(onFrame?: (frame: LiveFrame) => void): Promi
         for (const v of buffer) sum += v * v
         const rms = Math.sqrt(sum / buffer.length)
         const [hz, clarity] = detector.findPitch(buffer, ctx.sampleRate)
-        onFrame({ level: Math.min(1, rms * 8), midi: acceptReading(hz, clarity, rms) ? hzToMidi(hz) : null })
-      }, 50)
+        const t = ctx.currentTime - analyser.fftSize / 2 / ctx.sampleRate
+        onFrame({ level: Math.min(1, rms * 8), midi: acceptReading(hz, clarity, rms) ? hzToMidi(hz) : null, t })
+      }, intervalMs)
     : undefined
 
   return {
+    cut(from) {
+      const rec = join(chunks, ctx.sampleRate, from)
+      chunks = chunks.filter((c) => c.t + c.d.length / ctx.sampleRate > ctx.currentTime - 1)
+      return rec
+    },
     stop() {
       clearInterval(timer)
       node.port.onmessage = null
@@ -91,14 +114,7 @@ export async function startRecorder(onFrame?: (frame: LiveFrame) => void): Promi
       node.disconnect()
       sink.disconnect()
       stream.getTracks().forEach((track) => track.stop())
-      const total = chunks.reduce((n, c) => n + c.length, 0)
-      const samples = new Float32Array(total)
-      let at = 0
-      for (const c of chunks) {
-        samples.set(c, at)
-        at += c.length
-      }
-      return { samples, sampleRate: ctx.sampleRate, startCtxTime: first ?? ctx.currentTime }
+      return join(chunks, ctx.sampleRate, chunks[0]?.t ?? ctx.currentTime)
     },
   }
 }

@@ -17,6 +17,7 @@ export interface TakeSummary {
   pitch_shift: number
   latency_ms: number
   calibrated: boolean
+  speed: number
   status: 'analyzing' | 'ready' | 'error'
   error: string | null
   score: number | null
@@ -91,6 +92,7 @@ export interface NewTake {
   pitch_shift: number
   latency_ms: number
   calibrated: boolean
+  speed: number
 }
 
 export function uploadTake(meta: NewTake, wav: Blob) {
@@ -103,3 +105,19 @@ export const listTakes = (profileId: number, songId?: string) =>
 export const getTake = (id: number) => api<TakeDetail>(`/coach/takes/${id}`)
 export const deleteTake = (id: number) => api<void>(`/coach/takes/${id}`, { method: 'DELETE' })
 export const takeAudioUrl = (id: number) => `/api/coach/takes/${id}/audio`
+
+export interface ExerciseRun {
+  id: number
+  profile_id: number
+  song_id: string | null
+  kind: string
+  level: number
+  score: number
+  passed: boolean
+  details: Record<string, unknown>
+  created_at: string
+}
+
+export const saveExercise = (body: Omit<ExerciseRun, 'id' | 'created_at'>) =>
+  api<ExerciseRun>('/coach/exercises', { method: 'POST', body: JSON.stringify(body) })
+export const listExercises = (profileId: number) => api<ExerciseRun[]>(`/coach/exercises?profile_id=${profileId}`)

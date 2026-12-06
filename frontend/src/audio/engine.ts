@@ -61,6 +61,7 @@ export class AudioEngine {
   private volumes: Record<StemName, number> = { vocals: 0, drums: 1, bass: 1, other: 1 }
   private muted: Record<StemName, boolean> = { vocals: false, drums: false, bass: false, other: false }
   private semitones = 0
+  private speed = 1
   private stReady: Promise<SoundTouchNode> | null = null
   playing = false
   onEnded: (() => void) | null = null
@@ -85,6 +86,7 @@ export class AudioEngine {
       g.connect(this.master)
       this.gains[stem] = g
     }
+    this.speed = 1 // practice speed never carries over to another song
     this.routeOutput()
     this.startOffset = 0
   }
@@ -115,7 +117,7 @@ export class AudioEngine {
   outputLatency(): number {
     const ctx = getAudioContext() as AudioContext & { outputLatency?: number }
     const device = (ctx.outputLatency || 0) + (ctx.baseLatency || 0)
-    return device + (this.pitchNode ? PITCH_SHIFT_LATENCY_S : 0)
+    return device + (this.pitchNode ? PITCH_SHIFT_LATENCY_S * this.speed : 0)
   }
 
   /**
@@ -124,7 +126,7 @@ export class AudioEngine {
    */
   positionAt(ctxTime: number): number {
     if (this.sources.length === 0) return this.startOffset
-    return this.startOffset + (ctxTime - this.startCtxTime)
+    return this.startOffset + (ctxTime - this.startCtxTime) * this.speed
   }
 
   /** The loaded stem buffers (the Coach plays the original vocal for A/B comparisons). */
@@ -136,7 +138,7 @@ export class AudioEngine {
   position(): number {
     if (!this.song) return 0
     if (this.sources.length === 0) return this.startOffset
-    const pos = this.startOffset + (getAudioContext().currentTime - this.startCtxTime)
+    const pos = this.startOffset + (getAudioContext().currentTime - this.startCtxTime) * this.speed
     return Math.min(Math.max(pos, this.startOffset), this.song.duration)
   }
 
@@ -196,13 +198,44 @@ export class AudioEngine {
    */
   async setPitchSemitones(semitones: number): Promise<void> {
     this.semitones = semitones
-    if (semitones === 0 || !this.pitchSupported) {
+    await this.applyShifter()
+  }
+
+  get playbackSpeed(): number {
+    return this.speed
+  }
+
+  /**
+   * Slow down or speed up without changing the key (Coach practice: 0.7, 0.85, 1). The sources play
+   * faster/slower and SoundTouch corrects the pitch. Works during playback.
+   */
+  async setSpeed(speed: number): Promise<void> {
+    const next = Math.min(1.5, Math.max(0.5, speed))
+    if (next === this.speed) return
+    if (next !== 1 && !this.pitchSupported) return
+    const ctx = getAudioContext()
+    if (this.sources.length) {
+      // Re-anchor the clock at the current position, then change the rate.
+      this.startOffset = this.position()
+      this.startCtxTime = ctx.currentTime
+    }
+    this.speed = next
+    for (const src of this.sources) src.playbackRate.value = next
+    await this.applyShifter()
+  }
+
+  /** The shifter is in the chain only when transposing or changing speed (no quality loss otherwise). */
+  private async applyShifter(): Promise<void> {
+    const semitones = this.semitones
+    const speed = this.speed
+    if ((semitones === 0 && speed === 1) || !this.pitchSupported) {
       this.setPitchNode(null)
       return
     }
     const node = await this.ensureSoundTouch()
-    if (this.semitones !== semitones) return // superseded while the worklet was loading
+    if (this.semitones !== semitones || this.speed !== speed) return // superseded while the worklet was loading
     node.pitchSemitones.value = semitones
+    node.playbackRate.value = speed
     this.setPitchNode(node)
   }
 
@@ -253,6 +286,7 @@ export class AudioEngine {
     this.sources = STEMS.map((stem) => {
       const src = ctx.createBufferSource()
       src.buffer = this.song!.buffers[stem]
+      src.playbackRate.value = this.speed
       src.connect(this.gains[stem])
       src.start(when, offset)
       return src

@@ -79,7 +79,7 @@ def analyze_take(take_id: int) -> None:
             if song is None:
                 raise RuntimeError("song deleted")
             ref = contour.reference(song_dir(song.id))
-            user = contour.contour_from_file(audio_path(take.id), t0=take.start_s)
+            user = contour.retime(contour.contour_from_file(audio_path(take.id), t0=take.start_s), take.speed or 1.0)
             voice = voice_for(session, take.profile_id)
             voice_range = (voice.low_midi, voice.high_midi) if voice and voice.low_midi is not None else None
             result = analysis.analyze(

@@ -44,6 +44,15 @@ class Contour:
         return float(self.midi[i]) if 0 <= i < len(self.midi) else float("nan")
 
 
+def retime(contour: Contour, speed: float) -> Contour:
+    """A take sung at `speed` x tempo, put back on the song's 10 ms grid (pitch is unchanged)."""
+    if abs(speed - 1) < 1e-6 or len(contour.midi) == 0:
+        return contour
+    n = int(len(contour.midi) * speed)
+    idx = np.minimum(np.round(np.arange(n) / speed).astype(int), len(contour.midi) - 1)
+    return Contour(contour.t0, contour.midi[idx], contour.rms[idx])
+
+
 def _median_smooth(midi: np.ndarray, size: int = 5) -> np.ndarray:
     """Median filter that keeps unvoiced frames unvoiced (removes single-frame octave blips)."""
     from scipy.ndimage import median_filter

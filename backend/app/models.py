@@ -135,9 +135,26 @@ class CoachTake(Base):
     end_s: Mapped[float] = mapped_column(Float)
     pitch_shift: Mapped[int] = mapped_column(Integer, default=0)
     latency_ms: Mapped[int] = mapped_column(Integer, default=0)
+    speed: Mapped[float] = mapped_column(Float, default=1.0)  # practice tempo (pitch unchanged)
     calibrated: Mapped[int] = mapped_column(Integer, default=0)  # latency measured on this device
     status: Mapped[str] = mapped_column(String, default="analyzing")  # analyzing | ready | error
     error: Mapped[str | None] = mapped_column(Text, nullable=True)
     score: Mapped[int | None] = mapped_column(Integer, nullable=True)
     metrics_json: Mapped[str] = mapped_column(Text, default="{}")
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+
+
+class CoachExerciseRun(Base):
+    """One finished Coach exercise (issue #15, phase 2): kind, difficulty level, score."""
+
+    __tablename__ = "coach_exercise_runs"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
+    profile_id: Mapped[int] = mapped_column(ForeignKey("profiles.id", ondelete="CASCADE"))
+    song_id: Mapped[str | None] = mapped_column(ForeignKey("songs.id", ondelete="SET NULL"), nullable=True)
+    kind: Mapped[str] = mapped_column(String)
+    level: Mapped[int] = mapped_column(Integer, default=1)
+    score: Mapped[int] = mapped_column(Integer)
+    passed: Mapped[int] = mapped_column(Integer, default=0)
+    details_json: Mapped[str] = mapped_column(Text, default="{}")
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)

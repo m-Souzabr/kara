@@ -1,8 +1,9 @@
-import { Headphones, Mic, Pause, Play, RotateCcw, User } from 'lucide-react'
+import { Dumbbell, Headphones, Mic, Pause, Play, Repeat, RotateCcw, User } from 'lucide-react'
 import { useEffect, useMemo, useState } from 'react'
 import { takeAudioUrl, type Metrics, type PhraseResult, type Problem, type TakeDetail } from '@/api/coach'
 import { engine } from '@/audio/engine'
 import { scoreBg, scoreColor } from '@/coach/score'
+import { suggest, type Suggestion } from '@/coach/drills'
 import { loadTakeAudio, playParts, stopPreview, type Part } from '@/coach/preview'
 import { PhraseChart } from '@/components/coach/PhraseChart'
 import { Button } from '@/components/ui/button'
@@ -25,13 +26,21 @@ function problemMeasure(p: Problem): string {
 }
 
 /** Result of one take (issue #15): score, skills, the main problems with advice, phrase by phrase with A/B listening. */
-export function Diagnosis({ take, previousScore, onRetry }: { take: TakeDetail; previousScore: number | null; onRetry: (phrase: PhraseResult) => void }) {
+export function Diagnosis({ take, previousScore, onRetry, onPractice, onDrill }: {
+  take: TakeDetail
+  previousScore: number | null
+  onRetry: (phrase: PhraseResult) => void
+  onPractice: (s: Suggestion) => void
+  onDrill: (s: Suggestion) => void
+}) {
   const metrics = take.metrics as Metrics
   const phrases = useMemo(() => metrics.phrases ?? [], [metrics])
   const worst = useMemo(() => [...phrases].sort((a, b) => (a.score ?? 100) - (b.score ?? 100))[0], [phrases])
   const [selected, setSelected] = useState<number | null>(worst?.index ?? null)
   const [playing, setPlaying] = useState<Source | null>(null)
   const phrase = phrases.find((p) => p.index === selected) ?? null
+  const suggestions = useMemo(() => suggest(take), [take])
+  const slowed = (take.speed ?? 1) !== 1
 
   useEffect(() => () => stopPreview(), [])
 
@@ -46,10 +55,12 @@ export function Diagnosis({ take, previousScore, onRetry }: { take: TakeDetail; 
     const parts: Part[] = []
     const vocals = engine.buffers?.vocals
     if (source !== 'you' && vocals) parts.push({ buffer: vocals, offset: from, gain: source === 'both' ? 0.6 : 1 })
-    if (source !== 'original') parts.push({ buffer: await loadTakeAudio(takeAudioUrl(take.id)), offset: from - take.start })
+    // A slowed take lasts 1/speed longer than the stretch of song it covers.
+    const sp = take.speed ?? 1
+    if (source !== 'original') parts.push({ buffer: await loadTakeAudio(takeAudioUrl(take.id)), offset: (from - take.start) / sp })
     if (!parts.length) return
     setPlaying(source)
-    await playParts(parts, to - from, () => setPlaying(null))
+    await playParts(parts, source === 'you' ? (to - from) / sp : to - from, () => setPlaying(null))
   }
 
   const select = (index: number) => {
@@ -120,6 +131,25 @@ export function Diagnosis({ take, previousScore, onRetry }: { take: TakeDetail; 
         </ol>
       </section>
 
+      {suggestions.length > 0 && (
+        <section className="space-y-3">
+          <h2 className="text-lg font-medium">{t.coach.drills.suggested}</h2>
+          <ul className="grid gap-2 sm:grid-cols-2">
+            {suggestions.map((s) => (
+              <li key={s.kind} className="flex items-start gap-3 rounded-lg border bg-surface p-3">
+                <div className="min-w-0 flex-1">
+                  <p className="font-medium">{s.kind === 'practice' ? t.coach.practice.title[s.mode ?? 'slow'] : t.coach.drills.names[s.kind]}</p>
+                  <p className="text-xs text-muted-foreground">{s.kind === 'practice' ? t.coach.practice.why[s.mode ?? 'slow'] : t.coach.drills.why[s.kind]}</p>
+                </div>
+                <Button size="sm" variant="secondary" onClick={() => (s.kind === 'practice' ? onPractice(s) : onDrill(s))}>
+                  {s.kind === 'practice' ? <Repeat /> : <Dumbbell />}{t.coach.drills.start}
+                </Button>
+              </li>
+            ))}
+          </ul>
+        </section>
+      )}
+
       <section className="space-y-3">
         <h2 className="text-lg font-medium">{t.coach.phrasesTitle}</h2>
         <ul className="flex flex-wrap gap-1.5">
@@ -147,7 +177,7 @@ export function Diagnosis({ take, previousScore, onRetry }: { take: TakeDetail; 
             <div className="flex flex-wrap gap-2">
               <Button size="sm" variant="secondary" disabled={!engine.buffers} onClick={() => void listen('original', phrase)}>{playing === 'original' ? <Pause /> : <Headphones />}{t.coach.original}</Button>
               <Button size="sm" variant="secondary" onClick={() => void listen('you', phrase)}>{playing === 'you' ? <Pause /> : <User />}{t.coach.you}</Button>
-              <Button size="sm" variant="secondary" disabled={!engine.buffers} onClick={() => void listen('both', phrase)}>{playing === 'both' ? <Pause /> : <Play />}{t.coach.both}</Button>
+              <Button size="sm" variant="secondary" disabled={!engine.buffers || slowed} title={slowed ? t.coach.practice.noBothSlow : undefined} onClick={() => void listen('both', phrase)}>{playing === 'both' ? <Pause /> : <Play />}{t.coach.both}</Button>
               <Button size="sm" className="ml-auto" onClick={() => onRetry(phrase)}><Mic /><RotateCcw className="-ml-1" />{t.coach.retryPhrase}</Button>
             </div>
           </div>

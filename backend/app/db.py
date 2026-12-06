@@ -55,6 +55,10 @@ def migrate() -> None:
     if "profile_id" not in columns:
         with _engine.begin() as conn:
             conn.execute(text("ALTER TABLE voice_profile ADD COLUMN profile_id INTEGER REFERENCES profiles(id) ON DELETE CASCADE"))
+    coach = {c["name"] for c in inspect(_engine).get_columns("coach_takes")}
+    if "speed" not in coach:  # Coach phase 2: practice at a slower tempo
+        with _engine.begin() as conn:
+            conn.execute(text("ALTER TABLE coach_takes ADD COLUMN speed FLOAT NOT NULL DEFAULT 1.0"))
     with session_factory()() as session:
         first = session.query(Profile).order_by(Profile.id).first()
         if first is None:

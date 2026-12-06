@@ -82,3 +82,38 @@ def test_take_upload_analysis_and_history(database, monkeypatch):
     assert c.get("/api/coach/takes", params={"profile_id": 1}).json() == []
     assert not takes.audio_path(first.json()["id"]).exists()
     assert settings.coach_dir.exists()
+
+
+def test_slow_take_is_put_back_on_the_song_clock(database, monkeypatch):
+    monkeypatch.setattr(contour, "reference", lambda folder: REF)
+    monkeypatch.setattr(takes, "enqueue", takes.analyze_take)
+    c = client()
+    sid = make_song(database)
+    # Sung at 70 % tempo: every note lasts 1/0.7 longer in the recording.
+    sr = contour.SR
+    real = np.arange(int(15 / 0.7 * sr)) / sr
+    song_t = 5.0 + real * 0.7
+    y = np.zeros_like(real)
+    for n in NOTES:
+        on = (song_t >= n["t"]) & (song_t < n["t"] + n["d"])
+        y[on] = 0.3 * np.sin(2 * np.pi * 440 * 2 ** ((n["midi"] - 69) / 12) * real[on])
+    buf = io.BytesIO()
+    sf.write(buf, y, sr, format="WAV", subtype="PCM_16")
+    params = {"profile_id": 1, "song_id": sid, "start": 5.0, "end": 20.0, "speed": 0.7}
+    r = c.post("/api/coach/takes", params=params, content=buf.getvalue(), headers={"Content-Type": "audio/wav"})
+    take = c.get(f"/api/coach/takes/{r.json()['id']}").json()
+    assert take["speed"] == 0.7 and take["status"] == "ready", take["error"]
+    assert take["score"] >= 90 and abs(take["metrics"]["timing_bias_ms"] or 0) <= 30
+    assert c.post("/api/coach/takes", params={**params, "speed": 3}, content=buf.getvalue()).status_code == 400
+
+
+def test_exercise_runs(database):
+    c = client()
+    body = {"profile_id": 1, "kind": "long_note", "level": 2, "score": 81, "passed": True, "details": {"target": 60}}
+    assert c.post("/api/coach/exercises", json=body).status_code == 201
+    assert c.post("/api/coach/exercises", json={**body, "kind": "attack", "score": 40, "passed": False}).status_code == 201
+    assert c.post("/api/coach/exercises", json={**body, "score": 101}).status_code == 422
+    assert c.post("/api/coach/exercises", json={**body, "profile_id": 9}).status_code == 404
+    runs = c.get("/api/coach/exercises", params={"profile_id": 1}).json()
+    assert [r["kind"] for r in runs] == ["attack", "long_note"] and runs[1]["details"] == {"target": 60}
+    assert [r["score"] for r in c.get("/api/coach/exercises", params={"profile_id": 1, "kind": "long_note"}).json()] == [81]

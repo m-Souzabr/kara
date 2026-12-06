@@ -1,4 +1,4 @@
-import { GraduationCap, Mic } from 'lucide-react'
+import { Dumbbell, GraduationCap, Mic } from 'lucide-react'
 import { useEffect, useMemo, useState } from 'react'
 import { Link } from 'react-router-dom'
 import { toast } from 'sonner'
@@ -54,7 +54,13 @@ export function Coach() {
         <p className="text-sm text-warning">{t.coach.headphones}</p>
       </div>
 
-      <CalibrationCard />
+      <div className="grid gap-3 sm:grid-cols-[1fr_auto]">
+        <CalibrationCard />
+        <Link to="/coach/treino" className="flex flex-col justify-center gap-1 rounded-lg border bg-surface p-4 hover:bg-accent">
+          <span className="flex items-center gap-2 font-medium"><Dumbbell className="size-4 text-brand" />{t.coach.drills.title}</span>
+          <span className="max-w-56 text-sm text-muted-foreground">{t.coach.drills.why.warmup}</span>
+        </Link>
+      </div>
 
       {recentAvg !== null && (
         <div className="flex flex-wrap items-baseline gap-x-6 gap-y-1 rounded-lg border bg-surface p-4">
