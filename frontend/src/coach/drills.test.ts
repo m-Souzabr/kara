@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import type { TakeDetail } from '@/api/coach'
-import { fitRange, foldedCents, nextLevel, planDrill, scoreRep, suggest, type Reading } from './drills'
+import { fitRange, foldedCents, highestReached, nextLevel, planDrill, scoreRep, suggest, type Reading } from './drills'
 
 /** Readings every 25 ms from `start`, following `pitch(t)` (null = silent). */
 function sing(seconds: number, pitch: (t: number) => number | null, start = 0.3, level = 0.3): Reading[] {
@@ -22,11 +22,18 @@ describe('helpers', () => {
 })
 
 describe('planDrill', () => {
+  it('notes last three times longer so the singer can find them', () => {
+    const atk = planDrill('attack', 1, { low: 48, high: 67, targets: [60] })
+    expect(atk.reps[0].listen[0].d).toBeCloseTo(2.4)
+    expect(atk.reps[0].sing[0].d).toBeCloseTo(2.4)
+    expect(atk.reps[0].duration).toBeGreaterThan(2.4)
+    expect(planDrill('breath', 1, { low: 48, high: 67 }).seconds).toBe(10)
+  })
   it('long notes get longer with the level and stay in range', () => {
     const l1 = planDrill('long_note', 1, { low: 48, high: 67, targets: [80] })
     const l5 = planDrill('long_note', 5, { low: 48, high: 67, targets: [60] })
-    expect(l1.reps[0].sing[0].d).toBe(3)
-    expect(l5.reps[0].sing[0].d).toBe(8)
+    expect(l1.reps[0].sing[0].d).toBe(9) // 3 s x NOTE_TIME_SCALE
+    expect(l5.reps[0].sing[0].d).toBe(24)
     expect(l1.reps[0].sing[0].midi).toBe(68 - 12) // 80 moved down an octave
     expect(l5.pass).toBeGreaterThan(l1.pass)
   })
@@ -43,15 +50,16 @@ describe('planDrill', () => {
 describe('scoreRep', () => {
   const long = planDrill('long_note', 1, { low: 48, high: 67, targets: [60] })
   it('a steady note in tune scores high, a sagging one reports the drift', () => {
-    const good = scoreRep(long, long.reps[0], sing(4, () => 60.05))
+    const len = long.reps[0].duration
+    const good = scoreRep(long, long.reps[0], sing(len, () => 60.05))
     expect(good.score).toBeGreaterThanOrEqual(95)
-    const sag = scoreRep(long, long.reps[0], sing(4, (t) => 60 - Math.max(0, t - 1.5) * 0.6))
+    const sag = scoreRep(long, long.reps[0], sing(len, (t) => 60 - Math.max(0, t - 4.5) * 0.2))
     expect(sag.drift!).toBeLessThan(-50)
     expect(sag.score).toBeLessThan(good.score)
   })
   it('an octave lower is fine; silence is zero', () => {
-    expect(scoreRep(long, long.reps[0], sing(4, () => 48)).score).toBeGreaterThanOrEqual(95)
-    expect(scoreRep(long, long.reps[0], sing(4, () => null)).score).toBe(0)
+    expect(scoreRep(long, long.reps[0], sing(long.reps[0].duration, () => 48)).score).toBeGreaterThanOrEqual(95)
+    expect(scoreRep(long, long.reps[0], sing(long.reps[0].duration, () => null)).score).toBe(0)
   })
   it('attack: a scoop costs points and is measured', () => {
     const atk = planDrill('attack', 1, { low: 48, high: 67, targets: [62] })
@@ -108,5 +116,41 @@ describe('suggest', () => {
     const s = suggest(take([{ kind: 'flat', points: 9, notes: 3, phrases: [0], at: 1, cents: -40 }], [note(1, 60), note(2, 64, { cents: -70 }), note(3, 67)]))
     expect(s.map((x) => x.kind)).toEqual(['interval', 'ear', 'practice'])
     expect(s[0].pairs![0]).toEqual([60, 64])
+  })
+})
+
+describe('phase 4 drills', () => {
+  it('passaggio: following the siren scores high, a flat line does not', () => {
+    const d = planDrill('passaggio', 1, { low: 48, high: 67, zone: [60, 64] })
+    const rep = d.reps[0]
+    const [up, down] = rep.sing
+    const follow = (s: number) => {
+      const tt = s - 0.1 // 100 ms reaction
+      const tone = [up, down].find((n) => tt >= n.t && tt < n.t + n.d)
+      return tone ? tone.midi + (tone.to! - tone.midi) * ((tt - tone.t) / tone.d) : null
+    }
+    const readings: Reading[] = []
+    for (let t = 0; t < rep.duration; t += 0.025) readings.push({ t, midi: follow(t), level: 0.3 })
+    expect(scoreRep(d, rep, readings).score).toBeGreaterThanOrEqual(85)
+    const flat = readings.map((r) => ({ ...r, midi: r.midi === null ? null : up.midi }))
+    expect(scoreRep(d, rep, flat).score).toBeLessThan(50)
+  })
+  it('range: never more than 3 semitones above the range; reports the top note held', () => {
+    const d = planDrill('range', 5, { low: 48, high: 67 })
+    expect(Math.max(...d.reps.map((r) => r.sing[0].midi))).toBeLessThanOrEqual(70)
+    const held = scoreRep(d, d.reps[1], sing(2.8, () => d.reps[1].sing[0].midi))
+    const cracked = scoreRep(d, d.reps[2], sing(2.8, () => d.reps[2].sing[0].midi - 0.8))
+    expect(highestReached([held, cracked])).toBe(d.reps[1].sing[0].midi)
+  })
+  it('vibrato: measures rate and depth of an imitation', () => {
+    const d = planDrill('vibrato', 1, { low: 48, high: 67, targets: [60] })
+    const rep = d.reps[0]
+    const good = scoreRep(d, rep, sing(4, (t) => 60 + 0.6 * Math.sin(2 * Math.PI * 4.5 * t)))
+    expect(good.rate!).toBeGreaterThan(3.8)
+    expect(good.rate!).toBeLessThan(5.2)
+    expect(good.depth!).toBeGreaterThan(40)
+    expect(good.depth!).toBeLessThan(80)
+    const straight = scoreRep(d, rep, sing(4, () => 60))
+    expect(good.score).toBeGreaterThan(straight.score + 20)
   })
 })

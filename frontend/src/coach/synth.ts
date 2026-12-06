@@ -16,7 +16,19 @@ export function playTones(tones: Tone[], at: number, volume = 0.22): number {
     const filter = ctx.createBiquadFilter()
     const gain = ctx.createGain()
     osc.type = 'triangle'
-    osc.frequency.value = midiToHz(tone.midi)
+    osc.frequency.setValueAtTime(midiToHz(tone.midi), start)
+    if (tone.to !== undefined) osc.frequency.exponentialRampToValueAtTime(midiToHz(tone.to), stop)
+    let lfo: OscillatorNode | null = null
+    if (tone.vibrato) {
+      // Vibrato: a slow oscillator wobbling the pitch by ±depth cents.
+      lfo = ctx.createOscillator()
+      const depth = ctx.createGain()
+      lfo.frequency.value = tone.vibrato.rate
+      depth.gain.value = tone.vibrato.depth
+      lfo.connect(depth).connect(osc.detune)
+      lfo.start(start + 0.3)
+      lfo.stop(stop)
+    }
     filter.type = 'lowpass'
     filter.frequency.value = 2200
     gain.gain.setValueAtTime(0, start)
@@ -28,6 +40,7 @@ export function playTones(tones: Tone[], at: number, volume = 0.22): number {
     osc.stop(stop + 0.02)
     osc.onended = () => {
       osc.disconnect()
+      lfo?.disconnect()
       active = active.filter((o) => o !== osc)
     }
     active.push(osc)

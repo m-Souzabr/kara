@@ -1,7 +1,7 @@
-import { Loader2, X } from 'lucide-react'
+import { Loader2, SkipForward, X } from 'lucide-react'
 import { useEffect, useRef, useState } from 'react'
 import { getAudioContext } from '@/audio/engine'
-import { foldedCents, scoreRep, type Drill, type Reading, type RepResult } from '@/coach/drills'
+import { foldedCents, scoreRep, toneAt, type Drill, type Reading, type RepResult } from '@/coach/drills'
 import { startRecorder, type LiveFrame, type Recorder } from '@/coach/recorder'
 import { scoreColor } from '@/coach/score'
 import { playTones, stopTones } from '@/coach/synth'
@@ -12,7 +12,7 @@ import { cn } from '@/lib/utils'
 import { micErrorMessage } from '@/pitch/mic'
 import { midiToNoteName } from '@/pitch/notes'
 
-type Phase = 'wait' | 'listen' | 'gap' | 'sing'
+type Phase = 'ready' | 'wait' | 'listen' | 'gap' | 'sing'
 
 const wait = (ms: number) => new Promise((r) => setTimeout(r, ms))
 
@@ -33,6 +33,8 @@ function Needle({ cents }: { cents: number | null }) {
 export function DrillRunner({ drill, onDone, onCancel }: { drill: Drill; onDone: (results: RepResult[]) => void; onCancel: () => void }) {
   const [index, setIndex] = useState(0)
   const [phase, setPhase] = useState<Phase>('wait')
+  /** Resolves the wait for the singer (Space or the button) before each repetition. */
+  const next = useRef<(() => void) | null>(null)
   const [live, setLive] = useState<LiveFrame>({ level: 0, midi: null, t: 0 })
   const [results, setResults] = useState<RepResult[]>([])
   const [target, setTarget] = useState<number | null>(null)
@@ -61,9 +63,14 @@ export function DrillRunner({ drill, onDone, onCancel }: { drill: Drill; onDone:
       for (let i = 0; i < drill.reps.length && !cancelled.current; i++) {
         const rep = drill.reps[i]
         setIndex(i)
-        setPhase('wait')
         setTarget(rep.sing[0]?.midi ?? rep.listen[0]?.midi ?? null)
-        await wait(600)
+        // The singer decides when to go: Space (or the button) starts each repetition.
+        setPhase('ready')
+        await new Promise<void>((resolve) => { next.current = resolve })
+        next.current = null
+        if (cancelled.current) break
+        setPhase('wait')
+        await wait(300)
         const at = ctx.currentTime + 0.15
         let singAt = at + rep.gap
         if (rep.listen.length) {
@@ -81,7 +88,7 @@ export function DrillRunner({ drill, onDone, onCancel }: { drill: Drill; onDone:
           const s = (performance.now() - started) / 1000
           setElapsed(s)
           const tone = rep.sing.find((n) => s >= n.t && s < n.t + n.d) ?? rep.sing[rep.sing.length - 1]
-          if (tone) setTarget(tone.midi)
+          if (tone) setTarget(toneAt(tone, s - tone.t))
         }, 50)
         timers.push(tick)
         await wait(rep.duration * 1000 + 250)
@@ -100,6 +107,7 @@ export function DrillRunner({ drill, onDone, onCancel }: { drill: Drill; onDone:
     })()
     return () => {
       cancelled.current = true
+      next.current?.()
       timers.forEach(clearInterval)
       stopTones()
       recorder?.stop()
@@ -108,9 +116,28 @@ export function DrillRunner({ drill, onDone, onCancel }: { drill: Drill; onDone:
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [])
 
+  // Space = next repetition (captured so it never "clicks" a focused button).
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      if (e.code !== 'Space' || e.repeat) return
+      const el = e.target as HTMLElement | null
+      if (el && (el.tagName === 'INPUT' || el.tagName === 'TEXTAREA' || el.isContentEditable)) return
+      e.preventDefault()
+      e.stopPropagation()
+      next.current?.()
+    }
+    const swallow = (e: KeyboardEvent) => { if (e.code === 'Space') { e.preventDefault(); e.stopPropagation() } }
+    window.addEventListener('keydown', onKey, true)
+    window.addEventListener('keyup', swallow, true)
+    return () => {
+      window.removeEventListener('keydown', onKey, true)
+      window.removeEventListener('keyup', swallow, true)
+    }
+  }, [])
+
   const rep = drill.reps[index]
   const cents = phase === 'sing' && target !== null && live.midi !== null ? foldedCents(live.midi, target) : null
-  const label = phase === 'listen' ? t.coach.drills.listen : phase === 'sing' ? (rep?.along ? t.coach.drills.singAlong : t.coach.drills.sing) : t.coach.drills.wait
+  const label = phase === 'ready' ? (results.length ? t.coach.drills.pressNext : t.coach.drills.pressStart) : phase === 'listen' ? t.coach.drills.listen : phase === 'sing' ? (rep?.along ? t.coach.drills.singAlong : t.coach.drills.sing) : t.coach.drills.wait
 
   if (error) return <p role="alert" className="text-danger">{error}</p>
   return (
@@ -118,7 +145,8 @@ export function DrillRunner({ drill, onDone, onCancel }: { drill: Drill; onDone:
       <div className="flex items-center gap-3">
         <p className="font-medium">{t.coach.drills.names[drill.kind]} · {t.coach.drills.level(drill.level)}</p>
         <span className="text-sm text-muted-foreground">{t.coach.drills.rep(Math.min(index + 1, drill.reps.length), drill.reps.length)}</span>
-        <Button size="sm" variant="ghost" className="ml-auto" onClick={() => { cancelled.current = true; stopTones(); onCancel() }}><X />{t.coach.drills.cancel}</Button>
+        {phase === 'ready' && <Button size="sm" className="ml-auto" onClick={() => next.current?.()}><SkipForward />{results.length ? t.coach.drills.next : t.coach.drills.begin}</Button>}
+        <Button size="sm" variant="ghost" className={phase === 'ready' ? '' : 'ml-auto'} onClick={() => { cancelled.current = true; next.current?.(); stopTones(); onCancel() }}><X />{t.coach.drills.cancel}</Button>
       </div>
       <p className="text-sm text-muted-foreground">{drill.kind === 'breath' ? t.coach.drills.breathGo : t.coach.drills.how[drill.kind]}</p>
 
@@ -134,7 +162,7 @@ export function DrillRunner({ drill, onDone, onCancel }: { drill: Drill; onDone:
         ) : (
           <div className="flex w-full max-w-md flex-col items-center gap-3">
             <div className="flex items-baseline gap-6">
-              <p className="text-center"><span className="block text-xs text-muted-foreground">{t.coach.drills.target}</span><span className="text-4xl font-bold">{target !== null ? midiToNoteName(target) : '—'}</span></p>
+              <p className="text-center"><span className="block text-xs text-muted-foreground">{t.coach.drills.target}</span><span className="text-4xl font-bold">{target !== null ? midiToNoteName(Math.round(target)) : '—'}</span></p>
               <p className="text-center"><span className="block text-xs text-muted-foreground">{t.coach.drills.you}</span><span className="text-4xl font-bold text-brand">{live.midi !== null ? midiToNoteName(live.midi) : '—'}</span></p>
             </div>
             <Needle cents={cents} />
@@ -153,6 +181,7 @@ export function DrillRunner({ drill, onDone, onCancel }: { drill: Drill; onDone:
               {r.attack != null && <span className="ml-1 text-xs text-muted-foreground">· {t.coach.drills.attack(r.attack)}</span>}
               {r.drift != null && <span className="ml-1 text-xs text-muted-foreground">· {t.coach.drills.drift(r.drift)}</span>}
               {r.seconds != null && <span className="ml-1 text-xs text-muted-foreground">{t.coach.drills.seconds(r.seconds)}</span>}
+              {r.rate != null && r.depth != null && <span className="ml-1 text-xs text-muted-foreground">· {t.coach.drills.vibratoMeasure(r.rate, r.depth)}</span>}
             </li>
           ))}
         </ol>

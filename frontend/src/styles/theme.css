@@ -3,6 +3,10 @@
   --background: #0b0b12;
   --surface: #14141f;
   --surface-raised: #1d1d2c;
+  /* Chart series (categorical, validated on --surface: dataviz validate_palette, all pairs) */
+  --series-1: #338ced;
+  --series-2: #e76624;
+  --series-3: #00a888;
   --border: #2a2a3d;
   --foreground: #f5f5fa;
   --muted-foreground: #8b8ba3;

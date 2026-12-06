@@ -28,6 +28,7 @@ export async function api<T>(path: string, init?: RequestInit): Promise<T> {
 export interface Health {
   replicate_configured: boolean
   openai_configured: boolean
+  anthropic_configured: boolean
   ytdlp_version: string | null
   ffmpeg_found: boolean
 }

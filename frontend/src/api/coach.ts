@@ -35,6 +35,7 @@ export interface Problem {
   cents?: number | null
   from_midi?: number
   to_midi?: number
+  words?: string[]
 }
 
 export interface PhraseResult {
@@ -72,6 +73,20 @@ export interface Metrics {
   range: { above: number; below: number } | null
   problems: Problem[]
   phrases: PhraseResult[]
+  diction?: Diction | null
+  advice?: Advice | null
+}
+
+export interface Diction {
+  clarity: number
+  total: number
+  unclear: { phrase: number; word: string; p: number; at: number }[]
+}
+
+export interface Advice {
+  text: string
+  model: string
+  at: string
 }
 
 /** [song time, MIDI or null when silent] */
@@ -121,3 +136,72 @@ export interface ExerciseRun {
 export const saveExercise = (body: Omit<ExerciseRun, 'id' | 'created_at'>) =>
   api<ExerciseRun>('/coach/exercises', { method: 'POST', body: JSON.stringify(body) })
 export const listExercises = (profileId: number) => api<ExerciseRun[]>(`/coach/exercises?profile_id=${profileId}`)
+
+export interface SkillLevel {
+  value: number | null
+  previous: number | null
+  count: number
+}
+
+export interface TimelinePoint {
+  id: number
+  at: string
+  song_id: string
+  song_title: string
+  score: number
+  pitch: number | null
+  timing: number | null
+  stability: number | null
+}
+
+export interface Progress {
+  timeline: TimelinePoint[]
+  skills: Record<'pitch' | 'timing' | 'stability' | 'attack' | 'ear' | 'breath', SkillLevel>
+  week: {
+    takes: number
+    takes_before: number
+    exercises: number
+    exercises_before: number
+    minutes: number
+    minutes_before: number
+    score: number | null
+    score_before: number | null
+    active_days: number
+    streak: number
+    focus: { kind: string; points: number; before: number | null } | null
+  }
+  songs: { song_id: string; song_title: string; takes: number; first: number; best: number; best_take: number; last: number; gain: number; last_at: string }[]
+  plateau: boolean
+  exercises: Record<string, { level: number; score: number; passed: boolean; at: string }>
+}
+
+export interface PhraseHistory {
+  index: number
+  text: string
+  scores: { take_id: number; at: string; score: number }[]
+  first_take: number
+  best_take: number
+  best: number
+}
+
+export const getProgress = (profileId: number) => api<Progress>(`/coach/progress?profile_id=${profileId}`)
+export const getPhraseHistory = (songId: string, profileId: number) =>
+  api<Record<string, PhraseHistory>>(`/coach/songs/${encodeURIComponent(songId)}/phrases?profile_id=${profileId}`)
+
+export const requestAdvice = (takeId: number, refresh = false) =>
+  api<Advice>(`/coach/takes/${takeId}/advice${refresh ? '?refresh=true' : ''}`, { method: 'POST' })
+
+export type PlanStep =
+  | { kind: 'drill'; drill: string; minutes: number; reason: string | null; done: boolean }
+  | { kind: 'phrase'; song_id: string; song_title: string; index: number; text: string; last: number; mode: 'slow' | 'fade' | 'echo' | 'challenge'; minutes: number; reason: 'due' | 'challenge'; done: boolean }
+
+export interface DailyPlan {
+  minutes: number
+  steps: PlanStep[]
+  done: number
+  due_total: number
+  next_due: string | null
+  plateau: boolean
+}
+
+export const getPlan = (profileId: number, minutes: number) => api<DailyPlan>(`/coach/plan?profile_id=${profileId}&minutes=${minutes}`)

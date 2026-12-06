@@ -166,3 +166,92 @@ def list_exercises(profile_id: int, kind: str | None = None, limit: int = 100, s
         query = query.filter(CoachExerciseRun.kind == kind)
     rows = query.order_by(CoachExerciseRun.created_at.desc(), CoachExerciseRun.id.desc()).limit(max(1, min(limit, 500)))
     return [_exercise_out(r) for r in rows]
+
+
+def _as_utc(value: datetime) -> datetime:
+    return value if value.tzinfo else value.replace(tzinfo=timezone.utc)
+
+
+def _take_rows(session: Session, profile_id: int, song_id: str | None = None) -> list[dict]:
+    query = (
+        session.query(CoachTake, Song).join(Song, Song.id == CoachTake.song_id)
+        .filter(CoachTake.profile_id == profile_id, CoachTake.status == "ready")
+    )
+    if song_id is not None:
+        query = query.filter(CoachTake.song_id == song_id)
+    rows = []
+    for take, song in query.order_by(CoachTake.created_at, CoachTake.id):
+        m = json.loads(take.metrics_json or "{}")
+        rows.append({
+            "id": take.id, "song_id": take.song_id, "song_title": song.title, "at": _as_utc(take.created_at),
+            "start": take.start_s, "end": take.end_s, "speed": take.speed or 1.0, "score": take.score,
+            "skills": m.get("skills"), "problems": m.get("problems", []), "phrases": m.get("phrases", []),
+        })
+    return rows
+
+
+@router.get("/progress")
+def progress(profile_id: int, session: Session = Depends(get_session)) -> dict:
+    """Skills over time, this week vs the previous one, records per song, exercise levels."""
+    from ..services.coach import progress as coach_progress
+
+    resolve_profile(session, profile_id)
+    runs = [
+        {"kind": r.kind, "level": r.level, "score": r.score, "passed": bool(r.passed), "at": _as_utc(r.created_at)}
+        for r in session.query(CoachExerciseRun).filter(CoachExerciseRun.profile_id == profile_id).order_by(CoachExerciseRun.created_at, CoachExerciseRun.id)
+    ]
+    return coach_progress.summary(_take_rows(session, profile_id), runs, datetime.now(timezone.utc))
+
+
+@router.get("/songs/{song_id}/phrases")
+def phrases(song_id: str, profile_id: int, session: Session = Depends(get_session)) -> dict:
+    """History of every phrase of a song: scores over time, first and best take (for before/after and the ghost)."""
+    from ..services.coach import progress as coach_progress
+
+    return coach_progress.phrase_history(_take_rows(session, profile_id, song_id))
+
+
+@router.get("/plan")
+def plan(profile_id: int, minutes: int = 15, session: Session = Depends(get_session)) -> dict:
+    """Today's plan: warm-up, the exercise for this week's main problem, the phrases due for review."""
+    from ..services.coach import plan as coach_plan
+    from ..services.coach import progress as coach_progress
+
+    resolve_profile(session, profile_id)
+    now = datetime.now(timezone.utc)
+    takes = _take_rows(session, profile_id)
+    runs = [
+        {"kind": r.kind, "level": r.level, "score": r.score, "passed": bool(r.passed), "at": _as_utc(r.created_at)}
+        for r in session.query(CoachExerciseRun).filter(CoachExerciseRun.profile_id == profile_id).order_by(CoachExerciseRun.created_at, CoachExerciseRun.id)
+    ]
+    summary = coach_progress.summary(takes, runs, now)
+    return coach_plan.daily_plan(takes, runs, summary["week"]["focus"], summary["plateau"], minutes, now)
+
+
+@router.post("/takes/{take_id}/advice")
+def take_advice(take_id: int, refresh: bool = False, session: Session = Depends(get_session)) -> dict:
+    """Feedback written by Claude from the numbers of the diagnosis (optional: needs ANTHROPIC_API_KEY)."""
+    from ..services.coach import advice
+
+    take = _take_or_404(session, take_id)
+    if take.status != "ready":
+        raise UserFacingError("A gravação ainda não foi analisada.")
+    metrics = json.loads(take.metrics_json or "{}")
+    if metrics.get("advice") and not refresh:
+        return metrics["advice"]
+    if not advice.configured():
+        raise UserFacingError("Conselhos por IA desligados: configure ANTHROPIC_API_KEY no arquivo .env.", 400)
+    song = session.get(Song, take.song_id)
+    history = [
+        t.score for t in session.query(CoachTake)
+        .filter(CoachTake.profile_id == take.profile_id, CoachTake.song_id == take.song_id, CoachTake.status == "ready", CoachTake.id <= take.id)
+        .order_by(CoachTake.created_at, CoachTake.id) if t.score is not None
+    ]
+    try:
+        result = advice.ask_claude(advice.payload(metrics, song.title if song else "", history, take.speed or 1.0))
+    except RuntimeError as exc:
+        raise UserFacingError(str(exc), 502) from exc
+    metrics["advice"] = result
+    take.metrics_json = json.dumps(metrics, ensure_ascii=False)
+    session.commit()
+    return result

@@ -50,6 +50,7 @@ def sung_wav(start: float, end: float, cents: float = 0.0) -> bytes:
 def test_take_upload_analysis_and_history(database, monkeypatch):
     monkeypatch.setattr(contour, "reference", lambda folder: REF)
     monkeypatch.setattr(takes, "enqueue", takes.analyze_take)  # synchronous in tests
+    monkeypatch.setattr(takes, "_diction", lambda take, song: None)  # no model download in tests
     c = client()
     sid = make_song(database)
 
@@ -87,6 +88,7 @@ def test_take_upload_analysis_and_history(database, monkeypatch):
 def test_slow_take_is_put_back_on_the_song_clock(database, monkeypatch):
     monkeypatch.setattr(contour, "reference", lambda folder: REF)
     monkeypatch.setattr(takes, "enqueue", takes.analyze_take)
+    monkeypatch.setattr(takes, "_diction", lambda take, song: None)  # no model download in tests
     c = client()
     sid = make_song(database)
     # Sung at 70 % tempo: every note lasts 1/0.7 longer in the recording.
@@ -117,3 +119,50 @@ def test_exercise_runs(database):
     runs = c.get("/api/coach/exercises", params={"profile_id": 1}).json()
     assert [r["kind"] for r in runs] == ["attack", "long_note"] and runs[1]["details"] == {"target": 60}
     assert [r["score"] for r in c.get("/api/coach/exercises", params={"profile_id": 1, "kind": "long_note"}).json()] == [81]
+
+
+def test_progress_and_phrase_history_endpoints(database, monkeypatch):
+    monkeypatch.setattr(contour, "reference", lambda folder: REF)
+    monkeypatch.setattr(takes, "enqueue", takes.analyze_take)
+    monkeypatch.setattr(takes, "_diction", lambda take, song: None)  # no model download in tests
+    c = client()
+    sid = make_song(database)
+    for cents in (-50, 0):
+        params = {"profile_id": 1, "song_id": sid, "start": 5.0, "end": 20.0}
+        c.post("/api/coach/takes", params=params, content=sung_wav(5.0, 20.0, cents=cents), headers={"Content-Type": "audio/wav"})
+    c.post("/api/coach/exercises", json={"profile_id": 1, "kind": "attack", "level": 1, "score": 70, "passed": True})
+    p = c.get("/api/coach/progress", params={"profile_id": 1}).json()
+    assert len(p["timeline"]) == 2 and p["timeline"][0]["score"] < p["timeline"][1]["score"]
+    assert p["week"]["takes"] == 2 and p["week"]["exercises"] == 1 and p["week"]["streak"] == 1
+    assert p["songs"][0]["gain"] > 0 and p["skills"]["attack"]["value"] == 70
+    h = c.get(f"/api/coach/songs/{sid}/phrases", params={"profile_id": 1}).json()
+    assert h and all(len(x["scores"]) == 2 for x in h.values())
+    assert all(x["best_take"] == p["timeline"][1]["id"] for x in h.values())
+    assert c.get("/api/coach/progress", params={"profile_id": 9}).status_code == 404
+
+
+def test_advice_is_optional_cached_and_sends_no_audio(database, monkeypatch):
+    from app.services.coach import advice
+
+    monkeypatch.setattr(contour, "reference", lambda folder: REF)
+    monkeypatch.setattr(takes, "enqueue", takes.analyze_take)
+    monkeypatch.setattr(takes, "_diction", lambda take, song: None)
+    c = client()
+    sid = make_song(database)
+    tid = c.post("/api/coach/takes", params={"profile_id": 1, "song_id": sid, "start": 5.0, "end": 20.0},
+                 content=sung_wav(5.0, 20.0, cents=-50), headers={"Content-Type": "audio/wav"}).json()["id"]
+    monkeypatch.delenv("ANTHROPIC_API_KEY", raising=False)
+    assert c.post(f"/api/coach/takes/{tid}/advice").status_code == 400
+    assert c.get("/api/health").json()["anthropic_configured"] is False
+
+    sent = []
+    monkeypatch.setenv("ANTHROPIC_API_KEY", "test")
+    monkeypatch.setattr(advice, "ask_claude", lambda data: sent.append(data) or {"text": "Bom trabalho!", "model": "m", "at": "x"})
+    assert c.post(f"/api/coach/takes/{tid}/advice").json()["text"] == "Bom trabalho!"
+    assert c.post(f"/api/coach/takes/{tid}/advice").json()["text"] == "Bom trabalho!"  # cached
+    assert len(sent) == 1
+    data = sent[0]
+    assert data["musica"] == "Canção" and data["notas_anteriores_desta_musica"]
+    assert data["problemas"][0]["kind"] == "flat" and data["problemas"][0]["versos"]
+    assert "curves" not in json.dumps(data) and "wav" not in json.dumps(data)
+    assert c.get(f"/api/coach/takes/{tid}").json()["metrics"]["advice"]["text"] == "Bom trabalho!"

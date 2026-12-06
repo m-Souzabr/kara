@@ -1,4 +1,4 @@
-import { Dumbbell, GraduationCap, Mic } from 'lucide-react'
+import { Dumbbell, GraduationCap, Mic, TrendingUp } from 'lucide-react'
 import { useEffect, useMemo, useState } from 'react'
 import { Link } from 'react-router-dom'
 import { toast } from 'sonner'
@@ -6,6 +6,7 @@ import { listTakes, type TakeSummary } from '@/api/coach'
 import { listSongs, type Song } from '@/api/songs'
 import { scoreColor } from '@/coach/score'
 import { CalibrationCard } from '@/components/coach/CalibrationCard'
+import { TodayPlan } from '@/components/coach/TodayPlan'
 import { buttonVariants } from '@/components/ui/button'
 import { t } from '@/i18n/pt-BR'
 import { cn } from '@/lib/utils'
@@ -54,6 +55,8 @@ export function Coach() {
         <p className="text-sm text-warning">{t.coach.headphones}</p>
       </div>
 
+      {profile && <TodayPlan profileId={profile.id} />}
+
       <div className="grid gap-3 sm:grid-cols-[1fr_auto]">
         <CalibrationCard />
         <Link to="/coach/treino" className="flex flex-col justify-center gap-1 rounded-lg border bg-surface p-4 hover:bg-accent">
@@ -66,6 +69,7 @@ export function Coach() {
         <div className="flex flex-wrap items-baseline gap-x-6 gap-y-1 rounded-lg border bg-surface p-4">
           <p><span className="text-muted-foreground">{t.coach.progress.recent}: </span><strong className={cn('text-2xl tabular-nums', scoreColor(recentAvg))}>{recentAvg}</strong></p>
           {olderAvg !== null && <p className="text-sm text-muted-foreground">{t.coach.progress.before(olderAvg, recentAvg - olderAvg)}</p>}
+          <Link to="/coach/evolucao" className={cn(buttonVariants({ size: 'sm', variant: 'secondary' }), 'ml-auto self-center')}><TrendingUp />{t.coach.evolution.open}</Link>
         </div>
       )}
 

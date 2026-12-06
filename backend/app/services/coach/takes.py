@@ -86,6 +86,9 @@ def analyze_take(take_id: int) -> None:
                 user, ref, contour.notes_of(ref), phrases_for(song),
                 start=take.start_s, end=take.end_s, shift=take.pitch_shift, voice=voice_range,
             )
+            result["diction"] = _diction(take, song)
+            if result["diction"] and result["diction"]["problem"]:
+                result["problems"] = sorted([*result["problems"], result["diction"]["problem"]], key=lambda p: -p["points"])
             curves = {"curves": result.pop("curves"), "notes": result.pop("notes"), "frame_s": result.pop("frame_s")}
             curves_path(take.id).write_text(json.dumps(curves))
             take.metrics_json = json.dumps(result, ensure_ascii=False)
@@ -97,6 +100,23 @@ def analyze_take(take_id: int) -> None:
             take.status = "error"
             take.error = str(exc)[:500]
         session.commit()
+
+
+def _diction(take: CoachTake, song: Song) -> dict | None:
+    """Best effort: needs lyrics and the local alignment model; never fails the analysis."""
+    if not song.lyrics_json:
+        return None
+    try:
+        from .. import forced_align
+        from .diction import diction
+
+        emission = forced_align.emissions(audio_path(take.id))
+        start = max(0.0, take.start_s)
+        ref = forced_align.emissions(song_dir(song.id) / "vocals.mp3", offset=start, duration=take.end_s - start)
+        return diction(emission, phrases_for(song), start=take.start_s, end=take.end_s, speed=take.speed or 1.0, ref_emission=ref)
+    except Exception:  # noqa: BLE001
+        log.warning("Diction analysis skipped for take %s", take.id, exc_info=True)
+        return None
 
 
 def enqueue(take_id: int) -> None:

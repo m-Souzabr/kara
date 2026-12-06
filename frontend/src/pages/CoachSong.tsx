@@ -2,7 +2,7 @@ import { ArrowLeft, Loader2, Mic, Repeat, Square, Trash2 } from 'lucide-react'
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { Link, useNavigate, useParams, useSearchParams } from 'react-router-dom'
 import { toast } from 'sonner'
-import { deleteTake, getTake, listTakes, uploadTake, type TakeDetail, type TakeSummary } from '@/api/coach'
+import { deleteTake, getPhraseHistory, getTake, listTakes, uploadTake, type PhraseHistory, type TakeDetail, type TakeSummary } from '@/api/coach'
 import { engine, getAudioContext } from '@/audio/engine'
 import type { Suggestion } from '@/coach/drills'
 import { loadCalibration } from '@/coach/latency'
@@ -67,6 +67,8 @@ export function CoachSong() {
   const [pass, setPass] = useState<Pass | null>(null)
   const [looping, setLooping] = useState(false)
   const [reps, setReps] = useState<RepEntry[]>([])
+  const [challenge, setChallenge] = useState(false)
+  const [phraseHistory, setPhraseHistory] = useState<Record<string, PhraseHistory> | null>(null)
   const recorder = useRef<Recorder | null>(null)
   const passRef = useRef<Pass | null>(null)
   const ending = useRef(false)
@@ -136,7 +138,13 @@ export function CoachSong() {
           return
         }
         setMode((m) => (m === 'running' ? m : 'setup'))
+        if (detail.song_id !== songId) {
+          // A link with the wrong song: open the take on its own song.
+          navigate(`/coach/${detail.song_id}?take=${detail.id}`, { replace: true })
+          return
+        }
         setTake(detail)
+        if (profileId !== null) getPhraseHistory(songId, profileId).then(setPhraseHistory).catch(() => setPhraseHistory(null))
         if (detail.status === 'error') toast.error(t.coach.analysisFailed)
         void refreshHistory()
       } catch (e) {
@@ -151,7 +159,7 @@ export function CoachSong() {
       stop = true
       clearTimeout(timer)
     }
-  }, [takeParam, refreshHistory])
+  }, [takeParam, refreshHistory, profileId, songId, navigate])
 
   const lines = useMemo(() => (song?.lyrics ? syncLines(song.lyrics, timing?.align, song.lyrics_offset_ms) : []), [song, timing])
   const sung = useMemo(() => lines.map((l, i) => ({ ...l, i })).filter((l) => l.text.trim() !== ''), [lines])
@@ -286,9 +294,23 @@ export function CoachSong() {
     }
     setGuideMode(s.mode === 'echo' ? 'echo' : s.mode === 'fade' ? 'fade' : 'fixed')
     setSpeed(s.mode === 'slow' ? 0.85 : 1)
+    // Challenge: no guide voice at all; otherwise make sure the guide is audible again.
+    setChallenge(s.mode === 'challenge')
+    setGuide((g) => (s.mode === 'challenge' ? 0 : g || GUIDE_DEFAULT))
     setParams({}, { replace: true })
     window.scrollTo({ top: 0, behavior: 'smooth' })
   }
+
+  // Coming from the daily plan: ?phrases=3,4&mode=slow|fade|echo|challenge presets the practice.
+  const preset = params.get('phrases')
+  useEffect(() => {
+    if (!preset || !lines.length) return
+    const phrases = preset.split(',').map(Number).filter((n) => Number.isInteger(n) && lines[n])
+    const mode = params.get('mode')
+    if (phrases.length) practice({ kind: 'practice', problem: null, phrases, mode: mode === 'fade' || mode === 'echo' || mode === 'challenge' ? mode : 'slow' })
+    // Runs once per preset; practice() clears the query.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [preset, lines.length])
 
   async function remove(id: number) {
     if (!window.confirm(t.coach.confirmDelete)) return
@@ -372,6 +394,7 @@ export function CoachSong() {
           </div>
         </div>
         <p className="text-xs text-muted-foreground">{t.coach.practice.modeHint[guideMode]}</p>
+        {challenge && guide === 0 && <p className="text-sm font-medium text-brand">{t.coach.practice.challengeOn}</p>}
         <p className="text-xs text-warning">{t.coach.headphones}</p>
         <div className="flex flex-wrap items-center gap-3">
           {mode === 'running' ? (
@@ -428,6 +451,7 @@ export function CoachSong() {
           key={take.id}
           take={take}
           previousScore={previousScore}
+          history={phraseHistory}
           onRetry={(phrase) => practice({ kind: 'practice', problem: null, phrases: [phrase.index], mode: 'slow' })}
           onPractice={practice}
           onDrill={(s) => navigate(`/coach/treino?kind=${s.kind}&take=${take.id}`)}

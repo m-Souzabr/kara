@@ -106,13 +106,13 @@ def _run_model(model, chunk):  # noqa: ANN001, ANN202
         return em[0]
 
 
-def emissions(path: Path):  # noqa: ANN201
-    """Per-frame log-probabilities [frames, letters] for the whole file, computed in 30 s chunks."""
+def emissions(path: Path, offset: float = 0.0, duration: float | None = None):  # noqa: ANN201
+    """Per-frame log-probabilities [frames, letters] for the file (or a stretch of it), computed in 30 s chunks."""
     import librosa
     import torch
 
     model, _ = _load_model()
-    wave, _ = librosa.load(str(path), sr=SR, mono=True)
+    wave, _ = librosa.load(str(path), sr=SR, mono=True, offset=offset, duration=duration)
     total = len(wave)
     out = []
     step = CHUNK_S * SR
@@ -141,12 +141,14 @@ def _align_texts(texts: list[str], emission, frame_offset: int = 0) -> list[dict
 
     words: dict[tuple[int, int], list] = {}
     conf: dict[int, list[float]] = {}
+    word_conf: dict[tuple[int, int], list[float]] = {}
     for tok, span in zip(where, spans):
         if tok.line < 0:
             continue
         chars = words.setdefault((tok.line, tok.word), [None] * len(texts[tok.line].split()[tok.word]))
         chars[tok.char] = [round((span.start + frame_offset) * FRAME_S, 3), round((span.end + frame_offset) * FRAME_S, 3)]
         conf.setdefault(tok.line, []).append(float(span.score))
+        word_conf.setdefault((tok.line, tok.word), []).append(float(span.score))
 
     for li, text in enumerate(texts):
         tokens = text.split()
@@ -156,7 +158,11 @@ def _align_texts(texts: list[str], emission, frame_offset: int = 0) -> list[dict
         for wi, token in enumerate(tokens):
             chars = words.get((li, wi), [None] * len(token))
             timed = [c for c in chars if c is not None]
-            out_words.append({"s": timed[0][0] if timed else None, "e": timed[-1][1] if timed else None, "c": chars})
+            probs = word_conf.get((li, wi))
+            out_words.append({
+                "s": timed[0][0] if timed else None, "e": timed[-1][1] if timed else None, "c": chars,
+                "p": round(sum(probs) / len(probs), 3) if probs else None,  # how clearly the letters were heard
+            })
         _fill_untimed_words(out_words)
         if not any(w["s"] is not None for w in out_words):
             continue

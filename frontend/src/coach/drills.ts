@@ -7,8 +7,8 @@
  */
 import type { NoteResult, Problem, TakeDetail } from '@/api/coach'
 
-export type DrillKind = 'warmup' | 'long_note' | 'attack' | 'interval' | 'ear' | 'breath'
-export const DRILL_KINDS: DrillKind[] = ['warmup', 'long_note', 'attack', 'interval', 'ear', 'breath']
+export type DrillKind = 'warmup' | 'long_note' | 'attack' | 'interval' | 'ear' | 'breath' | 'passaggio' | 'range' | 'vibrato'
+export const DRILL_KINDS: DrillKind[] = ['warmup', 'long_note', 'attack', 'interval', 'ear', 'breath', 'passaggio', 'range', 'vibrato']
 export const MAX_LEVEL = 5
 
 export interface Tone {
@@ -16,6 +16,10 @@ export interface Tone {
   /** Start (s) relative to the phase start. */
   t: number
   d: number
+  /** Glide: the pitch slides from `midi` to `to` over the tone (sirens). */
+  to?: number
+  /** Reference vibrato to imitate. */
+  vibrato?: { rate: number; depth: number }
 }
 
 /** One repetition: optionally listen first, then sing (the targets, timed from the sing start). */
@@ -60,6 +64,11 @@ export interface RepResult {
   drift?: number | null
   /** Breath: seconds of continuous sound. */
   seconds?: number
+  /** Vibrato: measured rate (Hz) and depth (cents). */
+  rate?: number | null
+  depth?: number | null
+  /** Range: the note this repetition asked for, held in tune. */
+  reached?: number | null
 }
 
 const clamp01 = (x: number) => Math.min(1, Math.max(0, x))
@@ -102,7 +111,27 @@ export function rangeNotes(low: number, high: number, count = 5): number[] {
   return Array.from({ length: count }, (_, i) => Math.round(lo + ((hi - lo) * (i + 0.5)) / count))
 }
 
-export function planDrill(kind: DrillKind, level: number, opts: { low: number; high: number; targets?: number[]; pairs?: [number, number][]; songId?: string | null }): Drill {
+/** Notes last this many times their base length, so the singer has time to find and hold them. */
+export const NOTE_TIME_SCALE = 3
+
+/** Stretches every reference and sung note (and the capture window) by `factor`; breath is timed in seconds already. */
+function stretch(drill: Drill, factor: number): Drill {
+  if (drill.kind === 'breath' || factor === 1) return drill
+  const scale = (tones: Tone[]) => tones.map((n) => ({ ...n, t: n.t * factor, d: n.d * factor }))
+  return {
+    ...drill,
+    reps: drill.reps.map((r) => {
+      const singEnd = Math.max(0, ...r.sing.map((n) => n.t + n.d))
+      return { ...r, listen: scale(r.listen), sing: scale(r.sing), duration: singEnd * factor + Math.max(0.5, r.duration - singEnd) }
+    }),
+  }
+}
+
+export function planDrill(kind: DrillKind, level: number, opts: { low: number; high: number; targets?: number[]; pairs?: [number, number][]; zone?: [number, number]; songId?: string | null }): Drill {
+  return stretch(basePlan(kind, level, opts), NOTE_TIME_SCALE)
+}
+
+function basePlan(kind: DrillKind, level: number, opts: { low: number; high: number; targets?: number[]; pairs?: [number, number][]; zone?: [number, number]; songId?: string | null }): Drill {
   const L = lvl(level)
   const { low, high } = opts
   const targets = (opts.targets?.length ? opts.targets : rangeNotes(low, high)).map((m) => fitRange(Math.round(m), low, high))
@@ -152,7 +181,60 @@ export function planDrill(kind: DrillKind, level: number, opts: { low: number; h
       const seconds = pick(BREATH_S, L)
       return { ...base, seconds, pass: 100, reps: [{ listen: [], gap: 0.5, sing: [], along: false, duration: seconds + 5 }] }
     }
+    case 'passaggio': {
+      // Sirens through the register break, sung along with a sliding reference: up, then down.
+      const [zLo, zHi] = opts.zone ?? [Math.max(low, high - 7), high - 1]
+      const from = Math.max(low, zLo - 3 + Math.max(0, 3 - L))
+      const to = Math.min(high + (L >= 4 ? 1 : 0), zHi + 1)
+      const glide = pick([4, 3.5, 3, 2.5, 2], L)
+      const up = { midi: from, to, t: 0, d: glide }
+      const down = { midi: to, to: from, t: glide + 0.3, d: glide }
+      return { ...base, pass: pick([55, 60, 65, 70, 75], L), reps: Array.from({ length: 4 }, () => ({ listen: [], gap: 0.8, sing: [up, down], along: true, duration: 2 * glide + 0.8 })) }
+    }
+    case 'range': {
+      // Gently past the top of the range, one semitone at a time; never more than 3 above it.
+      const steps = Array.from({ length: 2 + Math.min(3, L) }, (_, i) => high - 1 + i)
+      return { ...base, pass: 60, reps: steps.map((m) => ({ listen: [{ midi: m, t: 0, d: 1 }], gap: 0.3, sing: [{ midi: m, t: 0, d: 2 }], along: false, duration: 2.8 })) }
+    }
+    case 'vibrato': {
+      const rate = pick([4.5, 5, 5.5, 5.5, 6], L)
+      const depth = pick([60, 55, 50, 45, 40], L)
+      return {
+        ...base,
+        pass: pick([50, 55, 60, 65, 70], L),
+        reps: targets.slice(0, 4).map((m) => ({
+          listen: [{ midi: m, t: 0, d: 2.2, vibrato: { rate, depth } }],
+          gap: 0.4,
+          sing: [{ midi: m, t: 0, d: 3.5, vibrato: { rate, depth } }],
+          along: false,
+          duration: 4,
+        })),
+      }
+    }
   }
+}
+
+/** Target pitch of a tone at `s` seconds into it (glides interpolate). */
+export function toneAt(tone: Tone, s: number): number {
+  if (tone.to === undefined) return tone.midi
+  return tone.midi + (tone.to - tone.midi) * Math.min(1, Math.max(0, s / tone.d))
+}
+
+/** Rate (Hz) and depth (cents, half the peak-to-peak) of a vibrato in a run of readings. */
+export function measureVibrato(readings: Reading[]): { rate: number; depth: number } | null {
+  const v = readings.filter((r) => r.midi !== null) as { t: number; midi: number }[]
+  if (v.length < 30) return null
+  // Remove the slow pitch movement (moving average over ~0.4 s), keep the wobble.
+  const half = 8
+  const wobble = v.map((r, i) => {
+    const win = v.slice(Math.max(0, i - half), i + half + 1)
+    return (r.midi - win.reduce((s, x) => s + x.midi, 0) / win.length) * 100
+  })
+  let crossings = 0
+  for (let i = 1; i < wobble.length; i++) if ((wobble[i - 1] < 0) !== (wobble[i] < 0)) crossings++
+  const seconds = v[v.length - 1].t - v[0].t
+  const rms = Math.sqrt(wobble.reduce((s, x) => s + x * x, 0) / wobble.length)
+  return { rate: crossings / 2 / Math.max(0.1, seconds), depth: rms * Math.SQRT2 }
 }
 
 // -- scoring ---------------------------------------------------------------------------------
@@ -184,7 +266,28 @@ export function scoreRep(drill: Drill, rep: Rep, readings: Reading[]): RepResult
   }
 
   const on = onsetOf(readings)
-  if (on === null) return { score: 0, cents: null, inTune: 0 }
+  if (on === null) return { score: 0, cents: null, inTune: 0, reached: drill.kind === 'range' ? null : undefined }
+
+  if (drill.kind === 'passaggio') {
+    // Sung along with the reference: compare at the same time, allowing up to 300 ms of reaction.
+    const voiced = readings.filter((r) => r.midi !== null)
+    let best = { score: 0, cents: [] as number[] }
+    for (let lag = 0; lag <= 0.3; lag += 0.05) {
+      const cents = voiced.flatMap((r) => {
+        const tt = r.t - lag
+        const tone = rep.sing.find((n) => tt >= n.t && tt < n.t + n.d)
+        return tone ? [foldedCents(r.midi!, toneAt(tone, tt - tone.t))] : []
+      })
+      const total = rep.sing.reduce((s, n) => s + n.d, 0) / 0.025
+      const sc = cents.length ? (cents.reduce((s, c) => s + credit(c), 0) / cents.length) * Math.min(1, cents.length / total / 0.6) : 0
+      if (sc > best.score) best = { score: sc, cents }
+    }
+    return {
+      score: Math.round(100 * best.score),
+      cents: best.cents.length ? Math.round(median(best.cents)) : null,
+      inTune: best.cents.length ? Math.round((100 * best.cents.filter((c) => Math.abs(c) <= 30).length) / best.cents.length) / 100 : 0,
+    }
+  }
   const all: number[] = []
   let inTuneFrames = 0
   let totalFrames = 0
@@ -226,7 +329,26 @@ export function scoreRep(drill: Drill, rep: Rep, readings: Reading[]): RepResult
     result.drift = a.length >= 3 && b.length >= 3 ? Math.round(median(b) - median(a)) : null
     result.score = Math.round(100 * result.inTune * 0.7 + result.score * 0.3)
   }
+  if (drill.kind === 'range') {
+    result.reached = result.inTune >= 0.6 ? rep.sing[0].midi : null
+  }
+  if (drill.kind === 'vibrato') {
+    const ref = rep.sing[0].vibrato!
+    const v = measureVibrato(readings.filter((r) => r.t >= on + 0.5 && r.t <= on + rep.sing[0].d))
+    result.rate = v ? Math.round(v.rate * 10) / 10 : null
+    result.depth = v ? Math.round(v.depth) : null
+    const rateScore = v ? clamp01(1 - Math.abs(v.rate - ref.rate) / 2) : 0
+    const depthScore = v ? clamp01(1 - Math.abs(v.depth - ref.depth) / ref.depth) : 0
+    // Half the pitch centre (folded, steady part), half the vibrato itself.
+    result.score = Math.round(result.score * 0.4 + 30 * rateScore + 30 * depthScore)
+  }
   return result
+}
+
+/** Range drill: the highest note held in tune (null when none). */
+export function highestReached(results: RepResult[]): number | null {
+  const notes = results.map((r) => r.reached).filter((m): m is number => m != null)
+  return notes.length ? Math.max(...notes) : null
 }
 
 export function scoreDrill(results: RepResult[]): number {
@@ -260,9 +382,10 @@ export interface Suggestion {
   problem: string | null
   targets?: number[]
   pairs?: [number, number][]
+  zone?: [number, number]
   /** Practice: phrases (lyrics line indexes) and how. */
   phrases?: number[]
-  mode?: 'echo' | 'fade' | 'slow'
+  mode?: 'echo' | 'fade' | 'slow' | 'challenge'
 }
 
 const uniq = (v: number[]) => [...new Set(v.map((m) => Math.round(m)))]
@@ -279,7 +402,9 @@ export function suggest(take: TakeDetail): Suggestion[] {
   const out: Suggestion[] = []
   for (const p of (metrics.problems ?? []).slice(0, 3)) {
     const k = p.kind
-    if (k === 'scoop' || k === 'overshoot') {
+    if (k === 'diction') {
+      out.push({ kind: 'practice', problem: k, phrases: p.phrases.slice(0, 2), mode: 'slow' })
+    } else if (k === 'scoop' || k === 'overshoot') {
       const ns = notesOf(take, p, (n) => !!n.flags?.includes(k))
       out.push({ kind: 'attack', problem: k, targets: uniq(ns.map((n) => inVoice(n.midi))).slice(0, 5) })
     } else if (k === 'unstable' || k === 'flat_end' || k === 'sharp_end' || k === 'short') {
@@ -298,8 +423,11 @@ export function suggest(take: TakeDetail): Suggestion[] {
       }
       pairs.sort((x, y) => y.miss - x.miss)
       out.push({ kind: 'interval', problem: k, pairs: pairs.slice(0, 5).map((x) => [Math.round(x.pair[0]), Math.round(x.pair[1])]) })
-      if (k.endsWith('_high') || k.endsWith('_low')) {
-        const ns2 = notesOf(take, p, (n) => (k.endsWith('_high') ? n.midi >= (p.from_midi ?? 0) : n.midi <= (p.to_midi ?? 999)))
+      if (k.endsWith('_high')) {
+        const from = inVoice(p.from_midi ?? 0)
+        out.push({ kind: 'passaggio', problem: k, zone: [Math.round(from - 2), Math.round(from + 2)] })
+      } else if (k.endsWith('_low')) {
+        const ns2 = notesOf(take, p, (n) => n.midi <= (p.to_midi ?? 999))
         out.push({ kind: 'long_note', problem: k, targets: uniq(ns2.map((n) => inVoice(n.midi))).slice(0, 4) })
       } else {
         out.push({ kind: 'ear', problem: k, targets: uniq(ns.map((n) => inVoice(n.midi))).slice(0, 5) })

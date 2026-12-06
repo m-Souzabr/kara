@@ -16,6 +16,7 @@ dependencies = [
   "soundfile",
   "torch>=2.4,<2.9",
   "torchaudio>=2.4,<2.9",
+  "anthropic>=1.0",
 ]
 
 [dependency-groups]

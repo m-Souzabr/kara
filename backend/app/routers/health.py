@@ -5,6 +5,7 @@ import shutil
 from fastapi import APIRouter
 
 from ..config import settings
+from ..services.coach import advice as coach_advice
 
 router = APIRouter()
 
@@ -23,6 +24,7 @@ def health() -> dict:
     return {
         "replicate_configured": settings.replicate_configured,
         "openai_configured": settings.openai_configured,
+        "anthropic_configured": coach_advice.configured(),
         "ytdlp_version": _ytdlp_version(),
         "ffmpeg_found": shutil.which("ffmpeg") is not None,
     }
