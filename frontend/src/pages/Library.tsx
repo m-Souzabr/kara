@@ -1,9 +1,10 @@
-import { AlertCircle, Loader2, Music, Pencil, Play, Plus, RotateCw, Trash2 } from 'lucide-react'
+import { Activity, AlertCircle, Loader2, Music, Pencil, Play, Plus, RotateCw, Trash2 } from 'lucide-react'
 import { useCallback, useEffect, useMemo, useState } from 'react'
 import { Link } from 'react-router-dom'
 import { toast } from 'sonner'
-import { deleteSong, listSongs, retrySong, type Song } from '@/api/songs'
+import { deleteSong, listSongs, reanalyzeSong, retrySong, type Song } from '@/api/songs'
 import { AddToPlaylistMenu } from '@/components/AddToPlaylistMenu'
+import { MatchBadge } from '@/components/MatchBadge'
 import { AddSongDialog } from '@/components/AddSongDialog'
 import { EditSongDialog } from '@/components/EditSongDialog'
 import { Button, buttonVariants } from '@/components/ui/button'
@@ -11,6 +12,7 @@ import { Input } from '@/components/ui/input'
 import { Progress } from '@/components/ui/progress'
 import { formatDuration } from '@/lib/format'
 import { cn } from '@/lib/utils'
+import { formatRange } from '@/pitch/notes'
 import { t } from '@/i18n/pt-BR'
 
 const STEP_ORDER = ['downloading', 'separating', 'lyrics', 'aligning', 'analyzing']
@@ -53,6 +55,17 @@ export function Library() {
     }
   }
 
+  async function reanalyze(song: Song) {
+    const id = toast.loading(t.match.reanalyze + '…')
+    try {
+      await reanalyzeSong(song.id)
+      toast.success(t.match.reanalyzed, { id })
+      await refresh()
+    } catch (e) {
+      toast.error((e as Error).message, { id })
+    }
+  }
+
   async function retry(song: Song) {
     try {
       await retrySong(song.id)
@@ -79,7 +92,7 @@ export function Library() {
       ) : (
         <ul className="space-y-2">
           {filtered.map((song) => (
-            <SongRow key={song.id} song={song} onEdit={() => setEditing(song)} onDelete={() => void remove(song)} onRetry={() => void retry(song)} />
+            <SongRow key={song.id} song={song} onEdit={() => setEditing(song)} onDelete={() => void remove(song)} onRetry={() => void retry(song)} onReanalyze={() => void reanalyze(song)} />
           ))}
         </ul>
       )}
@@ -90,7 +103,7 @@ export function Library() {
   )
 }
 
-function SongRow({ song, onEdit, onDelete, onRetry }: { song: Song; onEdit: () => void; onDelete: () => void; onRetry: () => void }) {
+function SongRow({ song, onEdit, onDelete, onRetry, onReanalyze }: { song: Song; onEdit: () => void; onDelete: () => void; onRetry: () => void; onReanalyze: () => void }) {
   const stepIndex = Math.max(0, STEP_ORDER.indexOf(song.step ?? 'downloading'))
   return (
     <li className="flex items-center gap-4 rounded-lg border bg-surface p-3">
@@ -101,7 +114,17 @@ function SongRow({ song, onEdit, onDelete, onRetry }: { song: Song; onEdit: () =
       )}
       <div className="min-w-0 flex-1">
         <p className="truncate font-medium">{song.title}</p>
-        <p className="truncate text-sm text-muted-foreground">{song.artist} · {formatDuration(song.duration_sec)}</p>
+        <p className="truncate text-sm text-muted-foreground">
+          {song.artist} · {formatDuration(song.duration_sec)}
+          {song.status === 'ready' && (
+            <>
+              {' · '}
+              {song.pitch_low_midi != null && song.pitch_high_midi != null ? formatRange(song.pitch_low_midi, song.pitch_high_midi) : t.match.unavailable}
+              {song.detected_key && ` · ${song.detected_key}`}
+            </>
+          )}
+        </p>
+        {song.status === 'ready' && <div className="mt-1"><MatchBadge match={song.match} /></div>}
         {song.status === 'processing' && (
           <div className="mt-2 space-y-1">
             <p className="flex items-center gap-2 text-sm text-brand"><Loader2 className="size-4 animate-spin" />{t.library.steps[song.step ?? 'downloading']}</p>
@@ -117,6 +140,7 @@ function SongRow({ song, onEdit, onDelete, onRetry }: { song: Song; onEdit: () =
           <Link to={`/tocar/${song.id}`} className={cn(buttonVariants({ size: 'sm' }))}><Play />{t.library.play}</Link>
         )}
         {song.status === 'ready' && <AddToPlaylistMenu songId={song.id} />}
+        {song.status === 'ready' && <Button size="icon" variant="ghost" aria-label={t.match.reanalyze} title={t.match.reanalyze} onClick={onReanalyze}><Activity /></Button>}
         {song.status === 'error' && <Button size="sm" onClick={onRetry}><RotateCw />{t.common.retry}</Button>}
         <Button size="icon" variant="ghost" aria-label={t.library.edit} onClick={onEdit}><Pencil /></Button>
         <Button size="icon" variant="ghost" aria-label={t.common.delete} onClick={onDelete}><Trash2 /></Button>

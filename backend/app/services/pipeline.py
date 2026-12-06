@@ -15,6 +15,7 @@ from ..config import settings
 from ..errors import UserFacingError
 from ..models import Song
 from . import audio_utils, settings_store, youtube
+from .analyze_step import needs_analysis, run_analyzing_step
 from .lyrics_step import needs_alignment, run_aligning_step, run_lyrics_step
 from .replicate_client import STEMS, ReplicateClient
 
@@ -23,8 +24,7 @@ log = logging.getLogger("karaoke.pipeline")
 INTERRUPTED = "Processamento interrompido"
 
 
-def song_dir(song_id: str) -> Path:
-    return settings.songs_dir / song_id
+from .pipeline_paths import song_dir  # noqa: E402,F401  (re-exported for callers)
 
 
 def stems_present(folder: Path) -> bool:
@@ -59,6 +59,7 @@ class Pipeline:
         self.extra_steps: list[tuple[str, Callable[[Session, Song], None], Callable[[Song], bool] | None]] = [
             ("lyrics", run_lyrics_step, None),
             ("aligning", run_aligning_step, needs_alignment),
+            ("analyzing", run_analyzing_step, needs_analysis),
         ]
 
     # -- lifecycle ---------------------------------------------------------

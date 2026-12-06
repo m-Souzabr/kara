@@ -188,6 +188,26 @@ def search_lyrics_again(song_id: str, session: Session = Depends(get_session)) -
     return schemas.song_detail(song)
 
 
+@router.post("/{song_id}/reanalyze")
+def reanalyze(song_id: str, session: Session = Depends(get_session)) -> schemas.SongDetail:
+    """Re-run the pitch/key analysis ("Reanalisar tom")."""
+    from ..services.analyze_step import run_analyzing_step
+
+    song = _get_or_404(session, song_id)
+    if song.status != "ready" or not (song_dir(song_id) / "vocals.mp3").exists():
+        raise UserFacingError("A música ainda não está pronta.")
+    run_analyzing_step(session, song)
+    return schemas.song_detail(song, _match_for(session, song))
+
+
+@router.get("/{song_id}/match")
+def song_match(song_id: str, session: Session = Depends(get_session)) -> dict:
+    from ..services import pitch_match
+
+    song = _get_or_404(session, song_id)
+    return pitch_match.match_for_song(session, song) or {"verdict": "unknown", "reason": "no_voice_profile"}
+
+
 @router.get("/{song_id}/stems/{stem}")
 def get_stem(song_id: str, stem: str, session: Session = Depends(get_session)) -> FileResponse:
     if stem not in STEMS:

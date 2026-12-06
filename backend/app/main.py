@@ -11,7 +11,7 @@ from fastapi.staticfiles import StaticFiles
 from . import db
 from .config import settings
 from .errors import UserFacingError
-from .routers import health, playlists, settings as settings_router, songs
+from .routers import health, playlists, settings as settings_router, songs, voice
 from .services.pipeline import pipeline
 
 
@@ -28,6 +28,7 @@ def create_app() -> FastAPI:
     app.include_router(health.router, prefix="/api")
     app.include_router(songs.router, prefix="/api")
     app.include_router(playlists.router, prefix="/api")
+    app.include_router(voice.router, prefix="/api")
     app.include_router(settings_router.router, prefix="/api")
 
     @app.exception_handler(UserFacingError)

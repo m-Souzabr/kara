@@ -31,7 +31,9 @@ export interface Match {
   verdict: 'ok' | 'shift' | 'out_of_range' | 'unknown'
   suggested_shift?: number
   overflow?: number
-  reason?: string
+  user_range?: [number, number]
+  song_range?: [number, number]
+  reason?: 'no_voice_profile' | 'no_song_pitch'
 }
 
 export interface Preview {
@@ -73,3 +75,4 @@ export const searchLyricsAgain = (id: string) => api<SongDetail>(`/songs/${id}/l
 export const pasteLyrics = (id: string, text: string) =>
   api<SongDetail>(`/songs/${id}/lyrics`, { method: 'POST', body: JSON.stringify({ text }) })
 export const transcribeLyrics = (id: string) => api<SongDetail>(`/songs/${id}/lyrics/transcribe`, { method: 'POST' })
+export const reanalyzeSong = (id: string) => api<SongDetail>(`/songs/${id}/reanalyze`, { method: 'POST' })
