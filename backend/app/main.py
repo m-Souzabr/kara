@@ -3,24 +3,35 @@ from __future__ import annotations
 
 from contextlib import asynccontextmanager
 
-from fastapi import FastAPI
+from fastapi import FastAPI, Request
+from fastapi.responses import JSONResponse
 from fastapi.responses import FileResponse
 from fastapi.staticfiles import StaticFiles
 
 from . import db
 from .config import settings
-from .routers import health
+from .errors import UserFacingError
+from .routers import health, settings as settings_router, songs
+from .services.pipeline import pipeline
 
 
 @asynccontextmanager
 async def lifespan(_: FastAPI):
     db.init_db()
+    pipeline.start()
     yield
+    pipeline.stop()
 
 
 def create_app() -> FastAPI:
     app = FastAPI(title="Karaoke", lifespan=lifespan)
     app.include_router(health.router, prefix="/api")
+    app.include_router(songs.router, prefix="/api")
+    app.include_router(settings_router.router, prefix="/api")
+
+    @app.exception_handler(UserFacingError)
+    async def user_error(_: Request, exc: UserFacingError) -> JSONResponse:
+        return JSONResponse({"detail": exc.message}, status_code=exc.status_code)
 
     dist = settings.frontend_dist
     if dist.exists():

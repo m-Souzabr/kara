@@ -1,0 +1,142 @@
+from __future__ import annotations
+
+import json
+
+from fastapi import APIRouter, Depends, HTTPException
+from fastapi.responses import FileResponse
+from sqlalchemy.exc import IntegrityError
+from sqlalchemy.orm import Session
+
+from .. import schemas
+from ..config import settings
+from ..db import get_session
+from ..errors import MissingConfigError, UserFacingError
+from ..models import DEFAULT_MIX, Song
+from ..services import settings_store, youtube
+from ..services.pipeline import delete_song_files, pipeline, song_dir
+from ..services.replicate_client import STEMS
+
+router = APIRouter(prefix="/songs")
+
+MIX_KEYS = set(STEMS)
+
+
+def _get_or_404(session: Session, song_id: str) -> Song:
+    song = session.get(Song, song_id)
+    if song is None:
+        raise HTTPException(404, "Música não encontrada.")
+    return song
+
+
+def _match_for(session: Session, song: Song) -> dict | None:
+    from ..services import pitch_match  # added in stage 6
+
+    return pitch_match.match_for_song(session, song)
+
+
+@router.post("/preview")
+def preview(body: schemas.PreviewIn, session: Session = Depends(get_session)) -> dict:
+    data = youtube.preview(body.url)
+    existing = session.query(Song).filter(Song.youtube_id == data["youtube_id"]).first()
+    max_minutes = settings_store.get(session, "max_duration_minutes")
+    data["existing_song_id"] = existing.id if existing else None
+    data["max_duration_minutes"] = max_minutes
+    data["exceeds_limit"] = data["duration"] > max_minutes * 60
+    return data
+
+
+@router.post("", status_code=201)
+def create_song(body: schemas.SongCreate, session: Session = Depends(get_session)) -> schemas.SongOut:
+    if not settings.replicate_configured:
+        raise MissingConfigError("REPLICATE_API_TOKEN")
+    if not body.title.strip():
+        raise UserFacingError("Informe o título da música.")
+    data = youtube.preview(body.url)
+    existing = session.query(Song).filter(Song.youtube_id == data["youtube_id"]).first()
+    if existing:
+        raise UserFacingError("Essa música já está na biblioteca.", 409)
+    max_minutes = settings_store.get(session, "max_duration_minutes")
+    if data["duration"] > max_minutes * 60:
+        raise UserFacingError(
+            f"A música tem mais de {max_minutes} minutos. Aumente o limite em Configurações.", 400
+        )
+    song = Song(
+        youtube_id=data["youtube_id"], youtube_url=data["url"], title=body.title.strip(),
+        artist=body.artist.strip(), duration_sec=data["duration"], thumbnail_url=data["thumbnail"],
+        language=(body.language or None), status="processing", step="downloading", mix_json=DEFAULT_MIX,
+    )
+    session.add(song)
+    try:
+        session.commit()
+    except IntegrityError:
+        session.rollback()
+        raise UserFacingError("Essa música já está na biblioteca.", 409) from None
+    pipeline.enqueue(song.id)
+    return schemas.song_out(song)
+
+
+@router.get("")
+def list_songs(session: Session = Depends(get_session)) -> list[schemas.SongOut]:
+    songs = session.query(Song).order_by(Song.created_at.desc()).all()
+    return [schemas.song_out(s, _match_for(session, s) if s.status == "ready" else None) for s in songs]
+
+
+@router.get("/{song_id}")
+def get_song(song_id: str, session: Session = Depends(get_session)) -> schemas.SongDetail:
+    song = _get_or_404(session, song_id)
+    return schemas.song_detail(song, _match_for(session, song) if song.status == "ready" else None)
+
+
+@router.patch("/{song_id}")
+def patch_song(song_id: str, body: schemas.SongPatch, session: Session = Depends(get_session)) -> schemas.SongDetail:
+    song = _get_or_404(session, song_id)
+    if body.title is not None:
+        if not body.title.strip():
+            raise UserFacingError("O título não pode ficar vazio.")
+        song.title = body.title.strip()
+    if body.artist is not None:
+        song.artist = body.artist.strip()
+    if body.language is not None:
+        song.language = body.language.strip() or None
+    if body.mix_json is not None:
+        mix = {k: v for k, v in body.mix_json.items() if k in MIX_KEYS}
+        if not mix or any(not 0 <= v <= 1 for v in mix.values()):
+            raise UserFacingError("Mix inválido: use volumes entre 0 e 1.")
+        current = json.loads(song.mix_json or DEFAULT_MIX)
+        song.mix_json = json.dumps({**current, **mix})
+    if body.pitch_shift_semitones is not None:
+        song.pitch_shift_semitones = body.pitch_shift_semitones
+    if body.lyrics_offset_ms is not None:
+        song.lyrics_offset_ms = max(-60_000, min(60_000, body.lyrics_offset_ms))
+    session.commit()
+    return schemas.song_detail(song)
+
+
+@router.delete("/{song_id}", status_code=204)
+def delete_song(song_id: str, session: Session = Depends(get_session)) -> None:
+    song = _get_or_404(session, song_id)
+    session.delete(song)  # playlist items go away via ON DELETE CASCADE
+    session.commit()
+    delete_song_files(song_id)
+
+
+@router.post("/{song_id}/retry")
+def retry_song(song_id: str, session: Session = Depends(get_session)) -> schemas.SongOut:
+    song = _get_or_404(session, song_id)
+    if song.status != "error":
+        raise UserFacingError("Só é possível tentar novamente músicas com erro.")
+    song.status, song.step, song.error_message = "processing", "downloading", None
+    session.commit()
+    pipeline.enqueue(song.id)
+    return schemas.song_out(song)
+
+
+@router.get("/{song_id}/stems/{stem}")
+def get_stem(song_id: str, stem: str, session: Session = Depends(get_session)) -> FileResponse:
+    if stem not in STEMS:
+        raise HTTPException(404, "Faixa inválida.")
+    _get_or_404(session, song_id)
+    path = song_dir(song_id) / f"{stem}.mp3"
+    if not path.exists():
+        raise HTTPException(404, "Faixa ainda não disponível.")
+    return FileResponse(path, media_type="audio/mpeg", headers={"Cache-Control": "public, max-age=31536000, immutable"})

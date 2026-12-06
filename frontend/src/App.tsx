@@ -3,6 +3,7 @@ import { Toaster } from '@/components/ui/sonner'
 import { TooltipProvider } from '@/components/ui/tooltip'
 import { t } from '@/i18n/pt-BR'
 import { cn } from '@/lib/utils'
+import { Library } from '@/pages/Library'
 import { Placeholder } from '@/pages/Placeholder'
 import { Settings } from '@/pages/Settings'
 
@@ -36,7 +37,7 @@ export default function App() {
         </header>
         <main className="mx-auto max-w-5xl p-4">
           <Routes>
-            <Route path="/" element={<Placeholder title={t.library.title}><p className="text-muted-foreground">{t.library.empty}</p></Placeholder>} />
+            <Route path="/" element={<Library />} />
             <Route path="/playlists" element={<Placeholder title={t.playlists.title}><p className="text-muted-foreground">{t.playlists.empty}</p></Placeholder>} />
             <Route path="/minha-voz" element={<Placeholder title={t.myVoice.title} />} />
             <Route path="/configuracoes" element={<Settings />} />
