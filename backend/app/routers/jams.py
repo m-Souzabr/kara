@@ -1,17 +1,15 @@
 """Jam sessions (issue #14). Several players take turns on a playlist; each song is sung by the players who picked it."""
 from __future__ import annotations
 
-import json
 import re
-from typing import Any
 
 from fastapi import APIRouter, Depends
-from pydantic import BaseModel, Field
+from pydantic import BaseModel
 from sqlalchemy.orm import Session
 
 from ..db import get_session
 from ..errors import UserFacingError
-from ..models import Jam, JamPick, JamPlayer, JamResult, Playlist, Profile, Score, Song
+from ..models import Jam, JamPick, JamPlayer, Playlist, Profile, Song
 
 router = APIRouter(prefix="/jams")
 _COLOR = re.compile(r"^#[0-9a-fA-F]{6}$")
@@ -33,15 +31,6 @@ class JamIn(BaseModel):
     playlist_id: int | None = None
     players: list[PlayerIn]
     picks: list[PickIn]
-
-
-class ResultIn(BaseModel):
-    song_id: str
-    score: int = Field(ge=0, le=100)
-    pitch_score: int = Field(ge=0, le=100)
-    follow_score: int = Field(ge=0, le=100)
-    pitch_shift: int = Field(default=0, ge=-12, le=12)
-    details: dict[str, Any] = {}
 
 
 def _jam_or_404(session: Session, jam_id: int) -> Jam:
@@ -99,47 +88,4 @@ def create_jam(body: JamIn, session: Session = Depends(get_session)) -> dict:
 
 @router.get("/{jam_id}")
 def read_jam(jam_id: int, session: Session = Depends(get_session)) -> dict:
-    jam = _jam_or_404(session, jam_id)
-    out = _out(session, jam)
-    results = session.query(JamResult).filter(JamResult.jam_id == jam_id).order_by(JamResult.id).all()
-    out["results"] = [
-        {"song_id": r.song_id, "player_id": r.player_id, "score": r.score, "pitch_score": r.pitch_score, "follow_score": r.follow_score}
-        for r in results
-    ]
-    by_player: dict[int, list[int]] = {}
-    for r in results:
-        by_player.setdefault(r.player_id, []).append(r.score)
-    standings = [
-        {**p, "score": round(sum(by_player[p["id"]]) / len(by_player[p["id"]])), "songs": len(by_player[p["id"]])}
-        for p in out["players"] if p["id"] in by_player
-    ]
-    standings.sort(key=lambda s: (-s["score"], -s["songs"], s["name"].lower()))
-    out["standings"] = standings
-    return out
-
-
-@router.post("/{jam_id}/results", status_code=201)
-def save_result(jam_id: int, body: ResultIn, session: Session = Depends(get_session)) -> dict:
-    """One score for a song, recorded for every player who picked it (profiles also get a normal score)."""
-    _jam_or_404(session, jam_id)
-    picks = session.query(JamPick).filter(JamPick.jam_id == jam_id, JamPick.song_id == body.song_id).all()
-    if not picks:
-        raise UserFacingError("Ninguém escolheu esta música.")
-    details = json.dumps(body.details, ensure_ascii=False)
-    if len(details) > 50_000:
-        raise UserFacingError("Detalhes do resultado grandes demais.")
-    # Replaying a song in the same jam replaces the earlier result.
-    session.query(JamResult).filter(JamResult.jam_id == jam_id, JamResult.song_id == body.song_id).delete()
-    for pick in picks:
-        player = session.get(JamPlayer, pick.player_id)
-        session.add(JamResult(
-            jam_id=jam_id, song_id=body.song_id, player_id=pick.player_id, score=body.score,
-            pitch_score=body.pitch_score, follow_score=body.follow_score,
-        ))
-        if player is not None and player.profile_id is not None:
-            session.add(Score(
-                profile_id=player.profile_id, song_id=body.song_id, score=body.score, pitch_score=body.pitch_score,
-                follow_score=body.follow_score, pitch_shift=body.pitch_shift, details_json=details,
-            ))
-    session.commit()
-    return {"saved": len(picks)}
+    return _out(session, _jam_or_404(session, jam_id))

@@ -28,6 +28,8 @@ export function getAudioContext(): AudioContext {
 }
 
 /** Short smoothing so volume changes never click. */
+/** Extra delay of the SoundTouch worklet (its sequence/overlap buffering), approximately. */
+const PITCH_SHIFT_LATENCY_S = 0.1
 const GAIN_SMOOTHING_S = 0.02
 
 export async function loadSongBuffers(id: string, onProgress?: (done: number, total: number) => void): Promise<LoadedSong> {
@@ -96,6 +98,38 @@ export class AudioEngine {
     this.song = null
     this.playing = false
     this.startOffset = 0
+  }
+
+  /**
+   * Position the listener is hearing right now, in seconds: the scheduling clock minus the output
+   * latency (device buffer, Bluetooth) and, when transposing, the pitch shifter's buffering.
+   * Everything shown in sync with the music (lyrics, syllables, note line) uses this; `position()` stays the scheduling clock for seeking.
+   */
+  heardPosition(): number {
+    const pos = this.position()
+    if (!this.playing) return pos
+    return Math.max(0, pos - this.outputLatency())
+  }
+
+  /** Seconds between scheduling a sample and hearing it. */
+  outputLatency(): number {
+    const ctx = getAudioContext() as AudioContext & { outputLatency?: number }
+    const device = (ctx.outputLatency || 0) + (ctx.baseLatency || 0)
+    return device + (this.pitchNode ? PITCH_SHIFT_LATENCY_S : 0)
+  }
+
+  /**
+   * Scheduling-clock song position at a given AudioContext time (linear, not clamped). Used by the
+   * Coach recorder to place each recorded sample on the song timeline.
+   */
+  positionAt(ctxTime: number): number {
+    if (this.sources.length === 0) return this.startOffset
+    return this.startOffset + (ctxTime - this.startCtxTime)
+  }
+
+  /** The loaded stem buffers (the Coach plays the original vocal for A/B comparisons). */
+  get buffers(): StemBuffers | null {
+    return this.song?.buffers ?? null
   }
 
   /** Current position in seconds. */

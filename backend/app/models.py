@@ -94,22 +94,6 @@ class AppSetting(Base):
     value: Mapped[str] = mapped_column(String)
 
 
-class Score(Base):
-    """One game-mode result: a profile singing a song."""
-
-    __tablename__ = "scores"
-
-    id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
-    profile_id: Mapped[int] = mapped_column(ForeignKey("profiles.id", ondelete="CASCADE"))
-    song_id: Mapped[str] = mapped_column(ForeignKey("songs.id", ondelete="CASCADE"))
-    score: Mapped[int] = mapped_column(Integer)
-    pitch_score: Mapped[int] = mapped_column(Integer)
-    follow_score: Mapped[int] = mapped_column(Integer)
-    pitch_shift: Mapped[int] = mapped_column(Integer, default=0)
-    details_json: Mapped[str] = mapped_column(Text, default="{}")
-    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
-
-
 class Jam(Base):
     """A jam session (issue #14): players + playlist + who sings what."""
 
@@ -139,14 +123,21 @@ class JamPick(Base):
     player_id: Mapped[int] = mapped_column(ForeignKey("jam_players.id", ondelete="CASCADE"))
 
 
-class JamResult(Base):
-    __tablename__ = "jam_results"
+class CoachTake(Base):
+    """One recorded take in the Coach (issue #15): a profile singing a song, or a stretch of it."""
+
+    __tablename__ = "coach_takes"
 
     id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
-    jam_id: Mapped[int] = mapped_column(ForeignKey("jams.id", ondelete="CASCADE"))
+    profile_id: Mapped[int] = mapped_column(ForeignKey("profiles.id", ondelete="CASCADE"))
     song_id: Mapped[str] = mapped_column(ForeignKey("songs.id", ondelete="CASCADE"))
-    player_id: Mapped[int] = mapped_column(ForeignKey("jam_players.id", ondelete="CASCADE"))
-    score: Mapped[int] = mapped_column(Integer)
-    pitch_score: Mapped[int] = mapped_column(Integer)
-    follow_score: Mapped[int] = mapped_column(Integer)
+    start_s: Mapped[float] = mapped_column(Float)  # song time of the first recorded sample
+    end_s: Mapped[float] = mapped_column(Float)
+    pitch_shift: Mapped[int] = mapped_column(Integer, default=0)
+    latency_ms: Mapped[int] = mapped_column(Integer, default=0)
+    calibrated: Mapped[int] = mapped_column(Integer, default=0)  # latency measured on this device
+    status: Mapped[str] = mapped_column(String, default="analyzing")  # analyzing | ready | error
+    error: Mapped[str | None] = mapped_column(Text, nullable=True)
+    score: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    metrics_json: Mapped[str] = mapped_column(Text, default="{}")
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)

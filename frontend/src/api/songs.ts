@@ -92,7 +92,25 @@ export interface TimedWord {
   e: number
 }
 
+/** One lyrics word timed letter by letter by the local aligner (`c` follows the word's characters). */
+export interface AlignedWord {
+  s: number | null
+  e: number | null
+  c: ([number, number] | null)[]
+}
+
+export interface AlignedLine {
+  s: number
+  e: number
+  conf: number
+  words: AlignedWord[]
+}
+
 export interface Timing {
+  /** Letter-level timing per lyrics line (same indexes as `lyrics`; null for blank lines), or null until synced. */
+  align: (AlignedLine | null)[] | null
+  /** The local sync is queued/running. */
+  sync_pending: boolean
   /** null: the song was analysed before contours existed ("Reanalisar tom" generates it). */
   notes: TimedNote[] | null
   words: TimedWord[]
@@ -100,3 +118,4 @@ export interface Timing {
 
 export const getTiming = (id: string) => api<Timing>(`/songs/${id}/timing`)
 export const syncWords = (id: string) => api<Timing>(`/songs/${id}/words`, { method: 'POST' })
+export const requestSync = (id: string) => api<Timing>(`/songs/${id}/sync`, { method: 'POST' })

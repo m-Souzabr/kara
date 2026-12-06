@@ -119,6 +119,9 @@ def delete_song(song_id: str, session: Session = Depends(get_session)) -> None:
     from ..services.playlist_logic import compact_positions
 
     song = _get_or_404(session, song_id)
+    from ..services.coach.takes import delete_files_of
+
+    delete_files_of(session, song_id=song_id)
     affected = {i.playlist_id for i in session.query(PlaylistItem).filter(PlaylistItem.song_id == song_id)}
     session.query(PlaylistItem).filter(PlaylistItem.song_id == song_id).delete()
     session.delete(song)
@@ -200,12 +203,16 @@ def reanalyze(song_id: str, profile_id: int | None = None, session: Session = De
     return schemas.song_detail(song, _match_for(session, song, profile_id))
 
 
-def _timing(song_id: str) -> dict:
+def _timing(song: Song) -> dict:
     from ..services import whisper_client
     from ..services.analyze_step import load_notes
+    from ..services.sync_step import current_alignment
 
+    song_id = song.id
     words = whisper_client.load_cached_words(song_dir(song_id))
     return {
+        "align": current_alignment(song),  # letter-level timing per lyrics line (None until synced)
+        "sync_pending": song_id in pipeline.sync_pending,
         "notes": load_notes(song_id),  # None = analysed before contours existed (use "Reanalisar tom")
         "words": [{"w": w.word.strip(), "s": w.start, "e": w.end} for w in words] if words else [],
     }
@@ -214,8 +221,7 @@ def _timing(song_id: str) -> dict:
 @router.get("/{song_id}/timing")
 def song_timing(song_id: str, session: Session = Depends(get_session)) -> dict:
     """Sung-note contour and Whisper word times, for the lyrics highlight, pitch line and game mode."""
-    _get_or_404(session, song_id)
-    return _timing(song_id)
+    return _timing(_get_or_404(session, song_id))
 
 
 @router.post("/{song_id}/words")
@@ -228,7 +234,22 @@ def sync_words(song_id: str, session: Session = Depends(get_session)) -> dict:
     if song.status != "ready":
         raise UserFacingError("A música ainda não está pronta.")
     _get_words(song, transcribe_words)
-    return _timing(song_id)
+    return _timing(song)
+
+
+@router.post("/{song_id}/sync")
+def sync_lyrics(song_id: str, session: Session = Depends(get_session)) -> dict:
+    """Queue the letter-level lyrics sync (local model, free). Poll GET /timing for the result."""
+    from ..services.sync_step import needs_sync
+
+    song = _get_or_404(session, song_id)
+    if song.status != "ready":
+        raise UserFacingError("A música ainda não está pronta.")
+    if not song.lyrics_json:
+        raise UserFacingError("Esta música não tem letra sincronizada.")
+    if needs_sync(song):
+        pipeline.enqueue_sync(song.id)
+    return _timing(song)
 
 
 @router.get("/{song_id}/match")

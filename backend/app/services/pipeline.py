@@ -17,11 +17,13 @@ from ..models import Song
 from . import audio_utils, settings_store, youtube
 from .analyze_step import needs_analysis, run_analyzing_step
 from .lyrics_step import needs_alignment, run_aligning_step, run_lyrics_step
+from .sync_step import needs_sync, run_syncing_step
 from .replicate_client import STEMS, ReplicateClient
 
 log = logging.getLogger("karaoke.pipeline")
 
 INTERRUPTED = "Processamento interrompido"
+SYNC_PREFIX = "sync:"
 
 
 from .pipeline_paths import song_dir  # noqa: E402,F401  (re-exported for callers)
@@ -60,7 +62,9 @@ class Pipeline:
             ("lyrics", run_lyrics_step, None),
             ("aligning", run_aligning_step, needs_alignment),
             ("analyzing", run_analyzing_step, needs_analysis),
+            ("syncing", run_syncing_step, needs_sync),
         ]
+        self.sync_pending: set[str] = set()
 
     # -- lifecycle ---------------------------------------------------------
     def start(self) -> None:
@@ -74,6 +78,23 @@ class Pipeline:
     def enqueue(self, song_id: str) -> None:
         self._queue.put(song_id)
 
+    def enqueue_sync(self, song_id: str) -> bool:
+        """Letter-level lyrics sync for a song that is already ready (e.g. added before this step existed)."""
+        if song_id in self.sync_pending:
+            return False
+        self.sync_pending.add(song_id)
+        self._queue.put(SYNC_PREFIX + song_id)
+        return True
+
+    def run_sync(self, song_id: str) -> None:
+        try:
+            with db.session_factory()() as session:
+                song = session.get(Song, song_id)
+                if song is not None and song.status == "ready" and needs_sync(song):
+                    run_syncing_step(session, song)
+        finally:
+            self.sync_pending.discard(song_id)
+
     def _recover_interrupted(self) -> None:
         with db.session_factory()() as session:
             for song in session.query(Song).filter(Song.status == "processing"):
@@ -86,7 +107,10 @@ class Pipeline:
             if song_id is None:
                 return
             try:
-                self.run_song(song_id)
+                if song_id.startswith(SYNC_PREFIX):
+                    self.run_sync(song_id[len(SYNC_PREFIX):])
+                else:
+                    self.run_song(song_id)
             except Exception:  # noqa: BLE001
                 log.exception("Unexpected pipeline failure for %s", song_id)
 

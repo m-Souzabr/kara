@@ -78,6 +78,7 @@ def align_plain_lyrics(
     words = _get_words(song, transcriber)
     aligned, coverage = align_lines(lines, words, song.duration_sec)
     song.lyrics_json = json.dumps(aligned, ensure_ascii=False)
+    _lyrics_changed(song)
     song.lyrics_source = source
     song.lyrics_warning = WEAK_WARNING if coverage < WEAK_COVERAGE else None
     session.commit()
@@ -91,6 +92,7 @@ def transcribe_as_lyrics(
     if not lines:
         raise UserFacingError("Não foi possível reconhecer letra nesta música.")
     song.lyrics_json = json.dumps(lines, ensure_ascii=False)
+    _lyrics_changed(song)
     song.lyrics_plain = "\n".join(line["text"] for line in lines)
     song.lyrics_source = "whisper_only"
     song.lyrics_warning = WHISPER_ONLY_WARNING
@@ -111,3 +113,14 @@ def run_aligning_step(session: Session, song: Song, transcriber: Callable[..., l
         log.warning("Alignment failed for %s: %s", song.id, exc.message)
         song.lyrics_warning = f"Letra encontrada, mas não foi possível sincronizá-la: {exc.message}"
         session.commit()
+
+
+def _lyrics_changed(song: Song) -> None:
+    """New lyrics on a ready song: drop old letter timings and re-sync in the background."""
+    from .sync_step import invalidate
+
+    invalidate(song.id)
+    if song.status == "ready":
+        from .pipeline import pipeline
+
+        pipeline.enqueue_sync(song.id)

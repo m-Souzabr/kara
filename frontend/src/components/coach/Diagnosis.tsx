@@ -1,0 +1,158 @@
+import { Headphones, Mic, Pause, Play, RotateCcw, User } from 'lucide-react'
+import { useEffect, useMemo, useState } from 'react'
+import { takeAudioUrl, type Metrics, type PhraseResult, type Problem, type TakeDetail } from '@/api/coach'
+import { engine } from '@/audio/engine'
+import { scoreBg, scoreColor } from '@/coach/score'
+import { loadTakeAudio, playParts, stopPreview, type Part } from '@/coach/preview'
+import { PhraseChart } from '@/components/coach/PhraseChart'
+import { Button } from '@/components/ui/button'
+import { t } from '@/i18n/pt-BR'
+import { cn } from '@/lib/utils'
+import { midiToNoteName } from '@/pitch/notes'
+
+
+type Source = 'original' | 'you' | 'both'
+
+function problemMeasure(p: Problem): string {
+  const m = t.coach.measure
+  const parts: string[] = []
+  if (p.cents != null) parts.push(m.cents(p.cents))
+  if (p.ms != null) parts.push(m.ms(p.ms))
+  if (p.from_midi != null) parts.push(m.from(midiToNoteName(p.from_midi)))
+  if (p.to_midi != null) parts.push(m.upTo(midiToNoteName(p.to_midi)))
+  parts.push(m.notes(p.notes), m.points(p.points))
+  return parts.join(' · ')
+}
+
+/** Result of one take (issue #15): score, skills, the main problems with advice, phrase by phrase with A/B listening. */
+export function Diagnosis({ take, previousScore, onRetry }: { take: TakeDetail; previousScore: number | null; onRetry: (phrase: PhraseResult) => void }) {
+  const metrics = take.metrics as Metrics
+  const phrases = useMemo(() => metrics.phrases ?? [], [metrics])
+  const worst = useMemo(() => [...phrases].sort((a, b) => (a.score ?? 100) - (b.score ?? 100))[0], [phrases])
+  const [selected, setSelected] = useState<number | null>(worst?.index ?? null)
+  const [playing, setPlaying] = useState<Source | null>(null)
+  const phrase = phrases.find((p) => p.index === selected) ?? null
+
+  useEffect(() => () => stopPreview(), [])
+
+  async function listen(source: Source, p: PhraseResult) {
+    if (playing === source) {
+      stopPreview()
+      setPlaying(null)
+      return
+    }
+    const from = Math.max(take.start, p.s - 0.3)
+    const to = Math.min(take.end, p.e + 0.5)
+    const parts: Part[] = []
+    const vocals = engine.buffers?.vocals
+    if (source !== 'you' && vocals) parts.push({ buffer: vocals, offset: from, gain: source === 'both' ? 0.6 : 1 })
+    if (source !== 'original') parts.push({ buffer: await loadTakeAudio(takeAudioUrl(take.id)), offset: from - take.start })
+    if (!parts.length) return
+    setPlaying(source)
+    await playParts(parts, to - from, () => setPlaying(null))
+  }
+
+  const select = (index: number) => {
+    stopPreview()
+    setPlaying(null)
+    setSelected(index)
+  }
+
+  const delta = previousScore !== null && metrics.score !== null ? metrics.score - previousScore : null
+  const notes = [
+    metrics.octave ? t.coach.octave(metrics.octave) : null,
+    metrics.range?.above ? t.coach.aboveRange(metrics.range.above) : null,
+    metrics.range?.below ? t.coach.belowRange(metrics.range.below) : null,
+    !take.calibrated && Math.abs(metrics.timing_bias_ms ?? 0) > 80 ? t.coach.uncalibrated : null,
+  ].filter(Boolean) as string[]
+
+  return (
+    <div className="space-y-5">
+      <div className="flex flex-wrap items-center gap-6 rounded-lg border bg-surface p-4">
+        <div className="text-center">
+          <p className="text-xs uppercase tracking-wide text-muted-foreground">{t.coach.score}</p>
+          <p className={cn('text-6xl font-bold tabular-nums', scoreColor(metrics.score))} data-testid="coach-score">{metrics.score ?? '—'}</p>
+          <p className="text-xs text-muted-foreground">{delta === null ? t.coach.first : t.coach.vsLast(delta)}</p>
+        </div>
+        <div className="min-w-56 flex-1 space-y-2">
+          {(['pitch', 'timing', 'stability'] as const).map((k) => {
+            const v = metrics.skills?.[k] ?? null
+            return (
+              <div key={k} className="flex items-center gap-3 text-sm">
+                <span className="w-24 text-muted-foreground">{t.coach.skills[k]}</span>
+                <div className="h-2 flex-1 overflow-hidden rounded bg-muted"><div className={cn('h-full', scoreBg(v))} style={{ width: `${v ?? 0}%` }} /></div>
+                <span className="w-8 text-right tabular-nums">{v ?? '—'}</span>
+              </div>
+            )
+          })}
+          <p className="text-xs text-muted-foreground">{t.coach.sung(Math.round(metrics.sung * 100))}</p>
+        </div>
+      </div>
+      {notes.map((n) => <p key={n} className="rounded-lg border border-warning/40 bg-warning/10 p-3 text-sm">{n}</p>)}
+
+      <section className="space-y-3">
+        <h2 className="text-lg font-medium">{t.coach.problemsTitle}</h2>
+        {metrics.problems.length === 0 && <p className="text-muted-foreground">{t.coach.noProblems}</p>}
+        <ol className="space-y-3">
+          {metrics.problems.slice(0, 3).map((p, i) => {
+            const text = t.coach.problems[p.kind] ?? { title: p.kind, tip: '' }
+            return (
+              <li key={p.kind} className="space-y-2 rounded-lg border bg-surface p-4">
+                <p className="font-medium"><span className="mr-2 text-brand">{i + 1}.</span>{text.title}</p>
+                <p className="text-xs text-muted-foreground">{problemMeasure(p)}</p>
+                <p className="text-sm">{text.tip}</p>
+                {p.phrases.length > 0 && (
+                  <div className="flex flex-wrap items-center gap-2 text-sm">
+                    <span className="text-muted-foreground">{t.coach.inPhrases}:</span>
+                    {p.phrases.map((ix) => {
+                      const ph = phrases.find((x) => x.index === ix)
+                      return ph ? (
+                        <button key={ix} type="button" className="max-w-56 truncate rounded-full border px-2 py-0.5 text-xs hover:bg-accent" onClick={() => select(ix)}>
+                          {ph.text || `${ph.s.toFixed(0)}s`}
+                        </button>
+                      ) : null
+                    })}
+                  </div>
+                )}
+              </li>
+            )
+          })}
+        </ol>
+      </section>
+
+      <section className="space-y-3">
+        <h2 className="text-lg font-medium">{t.coach.phrasesTitle}</h2>
+        <ul className="flex flex-wrap gap-1.5">
+          {phrases.map((p) => (
+            <li key={p.index}>
+              <button
+                type="button"
+                title={p.cause ? t.coach.problems[p.cause]?.title : undefined}
+                onClick={() => select(p.index)}
+                className={cn('max-w-64 truncate rounded-lg border px-2 py-1 text-left text-sm', p.index === selected && 'ring-2 ring-brand')}
+              >
+                <span className={cn('mr-2 inline-block w-7 text-right font-bold tabular-nums', scoreColor(p.score))}>{p.score ?? '—'}</span>
+                {p.text || `${p.s.toFixed(0)}s`}
+              </button>
+            </li>
+          ))}
+        </ul>
+        {phrase && (
+          <div className="space-y-3 rounded-lg border bg-surface p-4">
+            <div className="flex flex-wrap items-center gap-2">
+              <p className="mr-auto font-medium">{phrase.text}</p>
+              {phrase.cause && <span className="rounded-full border px-2 py-0.5 text-xs text-muted-foreground">{t.coach.problems[phrase.cause]?.title}</span>}
+            </div>
+            {take.curves && <PhraseChart user={take.curves.user} original={take.curves.ref} start={phrase.s - 0.3} end={phrase.e + 0.3} octave={metrics.octave} />}
+            <div className="flex flex-wrap gap-2">
+              <Button size="sm" variant="secondary" disabled={!engine.buffers} onClick={() => void listen('original', phrase)}>{playing === 'original' ? <Pause /> : <Headphones />}{t.coach.original}</Button>
+              <Button size="sm" variant="secondary" onClick={() => void listen('you', phrase)}>{playing === 'you' ? <Pause /> : <User />}{t.coach.you}</Button>
+              <Button size="sm" variant="secondary" disabled={!engine.buffers} onClick={() => void listen('both', phrase)}>{playing === 'both' ? <Pause /> : <Play />}{t.coach.both}</Button>
+              <Button size="sm" className="ml-auto" onClick={() => onRetry(phrase)}><Mic /><RotateCcw className="-ml-1" />{t.coach.retryPhrase}</Button>
+            </div>
+          </div>
+        )}
+      </section>
+    </div>
+  )
+}

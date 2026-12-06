@@ -95,7 +95,8 @@ def test_step_saves_and_clears_note_contour(database):
     with database.session_factory()() as s:
         run_analyzing_step(s, s.get(Song, sid), analyze=lambda p: PitchRange(55.0, 67.0, 60.0, contour), key=lambda b, o: "")
     assert load_notes(sid) == list(contour)
-    assert client().get(f"/api/songs/{sid}/timing").json() == {"notes": list(contour), "words": []}
+    timing = client().get(f"/api/songs/{sid}/timing").json()
+    assert (timing["notes"], timing["words"]) == (list(contour), [])
     with database.session_factory()() as s:
         run_analyzing_step(s, s.get(Song, sid), analyze=lambda p: None, key=lambda b, o: "")
     assert load_notes(sid) is None
@@ -108,29 +109,3 @@ def test_timing_includes_cached_words(database):
     sid = make_song(database)
     save_cached_words(song_dir(sid), [Word(" olá", 1.0, 1.4)])
     assert client().get(f"/api/songs/{sid}/timing").json()["words"] == [{"w": "olá", "s": 1.0, "e": 1.4}]
-
-
-def test_scores_history_best_and_ranking(database):
-    c = client()
-    s1, s2 = make_song(database, "a"), make_song(database, "b")
-    bob = c.post("/api/profiles", json={"name": "Bob"}).json()["id"]
-
-    def post(pid, sid, score):
-        body = {"profile_id": pid, "song_id": sid, "score": score, "pitch_score": score, "follow_score": score, "details": {"reason": {"kind": "x"}}}
-        assert c.post("/api/scores", json=body).status_code == 201
-
-    post(1, s1, 60), post(1, s1, 80), post(1, s2, 70), post(bob, s1, 90)
-    assert [x["score"] for x in c.get(f"/api/scores?profile_id=1&song_id={s1}").json()] == [80, 60]
-    assert c.get("/api/scores?profile_id=1").json()[0]["details"] == {"reason": {"kind": "x"}}
-    assert c.get("/api/scores/best?profile_id=1").json() == {s1: 80, s2: 70}
-    ranking = c.get(f"/api/scores/ranking?song_id={s1}").json()
-    assert [(r["name"], r["score"]) for r in ranking] == [("Bob", 90), ("Perfil 1", 80)]
-    overall = c.get("/api/scores/ranking").json()
-    assert [(r["name"], r["score"]) for r in overall] == [("Bob", 90), ("Perfil 1", 75)]
-    bad = {"profile_id": 1, "song_id": s1, "score": 101, "pitch_score": 1, "follow_score": 1}
-    assert c.post("/api/scores", json=bad).status_code == 422
-    assert c.post("/api/scores", json={**bad, "score": 1, "profile_id": 99}).status_code == 404
-    c.delete(f"/api/songs/{s2}")
-    assert c.get("/api/scores/best?profile_id=1").json() == {s1: 80}  # cascade with the song
-    c.delete(f"/api/profiles/{bob}")
-    assert [r["name"] for r in c.get("/api/scores/ranking").json()] == ["Perfil 1"]

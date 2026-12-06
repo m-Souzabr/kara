@@ -37,6 +37,10 @@ class Settings:
         return self.data_dir / "songs"
 
     @property
+    def coach_dir(self) -> Path:
+        return self.data_dir / "coach"
+
+    @property
     def frontend_dist(self) -> Path:
         return ROOT_DIR / "frontend" / "dist"
 

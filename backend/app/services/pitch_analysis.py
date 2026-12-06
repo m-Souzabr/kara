@@ -58,7 +58,7 @@ def summarize_pitch(midi: np.ndarray, voiced_seconds: float) -> PitchRange | Non
     )
 
 
-def segment_notes(midi: np.ndarray, frame_seconds: float) -> list[dict]:
+def segment_notes(midi: np.ndarray, frame_seconds: float, max_gap_frames: int = MAX_GAP_FRAMES) -> list[dict]:
     """Split a frame-wise MIDI track (NaN = unvoiced) into stable notes.
 
     A note ends on a gap longer than MAX_GAP_FRAMES or when the pitch leaves
@@ -84,7 +84,7 @@ def segment_notes(midi: np.ndarray, frame_seconds: float) -> list[dict]:
     for i, value in enumerate(np.asarray(midi, dtype=float)):
         if np.isnan(value):
             continue
-        if frames and (i - last_idx > MAX_GAP_FRAMES + 1 or abs(value - float(np.median([m for _, m in frames]))) > NOTE_TOLERANCE):
+        if frames and (i - last_idx > max_gap_frames + 1 or abs(value - float(np.median([m for _, m in frames]))) > NOTE_TOLERANCE):
             flush()
         frames.append((i, float(value)))
         last_idx = i

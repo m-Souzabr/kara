@@ -11,7 +11,8 @@ from fastapi.staticfiles import StaticFiles
 from . import db
 from .config import settings
 from .errors import UserFacingError
-from .routers import health, jams, playlists, profiles, scores, settings as settings_router, songs, voice
+from .routers import coach, health, jams, playlists, profiles, settings as settings_router, songs, voice
+from .services.coach import takes as coach_takes
 from .services.pipeline import pipeline
 
 
@@ -19,6 +20,7 @@ from .services.pipeline import pipeline
 async def lifespan(_: FastAPI):
     db.init_db()
     pipeline.start()
+    coach_takes.resume_pending()
     yield
     pipeline.stop()
 
@@ -30,8 +32,8 @@ def create_app() -> FastAPI:
     app.include_router(playlists.router, prefix="/api")
     app.include_router(voice.router, prefix="/api")
     app.include_router(profiles.router, prefix="/api")
-    app.include_router(scores.router, prefix="/api")
     app.include_router(jams.router, prefix="/api")
+    app.include_router(coach.router, prefix="/api")
     app.include_router(settings_router.router, prefix="/api")
 
     @app.exception_handler(UserFacingError)

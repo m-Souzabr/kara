@@ -1,8 +1,7 @@
 import { create } from 'zustand'
 import { getSettings } from '@/api/settings'
-import { getSong, getTiming, patchSong, searchLyricsAgain, syncWords, type SongDetail, type StemName, type Timing } from '@/api/songs'
+import { getSong, getTiming, patchSong, requestSync, searchLyricsAgain, type SongDetail, type StemName, type Timing } from '@/api/songs'
 import { engine, loadSongBuffers, type LoadedSong } from '@/audio/engine'
-import { resetFrames, useGame } from './game'
 import { hasNext, hasPrevious, type QueueItem } from './queue'
 
 export type Mix = Record<StemName, number>
@@ -60,7 +59,8 @@ interface PlayerState {
   refreshSong: () => Promise<void>
   findLyricsAgain: () => Promise<void>
   loadTiming: () => Promise<void>
-  syncWordTimes: () => Promise<void>
+  /** Jam: stop the song now and go to the next one (through the countdown). */
+  skipSong: () => Promise<void>
   applySong: (song: SongDetail) => void
   close: () => void
 
@@ -81,6 +81,9 @@ const NOT_MUTED: Record<StemName, boolean> = { vocals: false, drums: false, bass
 let saveTimer: ReturnType<typeof setTimeout> | undefined
 let offsetTimer: ReturnType<typeof setTimeout> | undefined
 let pitchTimer: ReturnType<typeof setTimeout> | undefined
+/** Polls the timing while the server aligns the lyrics letter by letter. */
+let syncPoll: ReturnType<typeof setTimeout> | undefined
+const SYNC_POLL_MS = 4000
 /** Only the current and the next song are kept in memory. */
 let preload: { id: string; promise: Promise<LoadedSong> } | null = null
 /** Incremented by every load so an older, slower open() can't clobber a newer one. */
@@ -135,8 +138,6 @@ export const usePlayer = create<PlayerState>((set, get) => ({
     }
     const seq = ++openSeq
     engine.unload()
-    resetFrames()
-    useGame.getState().dismiss()
     set({ song: null, timing: null, loadState: 'loading', loadError: null, progress: 0, playing: false, muted: NOT_MUTED })
     try {
       const song = await getSong(id)
@@ -234,23 +235,28 @@ export const usePlayer = create<PlayerState>((set, get) => ({
 
   async loadTiming() {
     const id = get().song?.id
+    clearTimeout(syncPoll)
     if (!id) return
     try {
-      const timing = await getTiming(id)
-      if (get().song?.id === id) set({ timing })
+      let timing = await getTiming(id)
+      // Songs synced before letter-level alignment existed get it now, in the background (free, local).
+      if (!timing.align && !timing.sync_pending && get().song?.lyrics?.length) timing = await requestSync(id)
+      if (get().song?.id !== id) return
+      set({ timing })
+      if (timing.sync_pending) syncPoll = setTimeout(() => void get().loadTiming(), SYNC_POLL_MS)
     } catch {
-      if (get().song?.id === id) set({ timing: { notes: null, words: [] } })
+      if (get().song?.id === id && !get().timing) set({ timing: { notes: null, words: [], align: null, sync_pending: false } })
     }
   },
 
-  async syncWordTimes() {
-    const id = get().song?.id
-    if (!id) return
-    const timing = await syncWords(id)
-    if (get().song?.id === id) set({ timing })
+  async skipSong() {
+    if (!get().song || get().phase !== 'playing') return
+    await engine.pause()
+    get().handleEnded()
   },
 
   close() {
+    clearTimeout(syncPoll)
     engine.unload()
     preload = null
     set({ song: null, timing: null, loadState: 'idle', playing: false, progress: 0 })
@@ -346,17 +352,11 @@ export const usePlayer = create<PlayerState>((set, get) => ({
   },
 
   handleEnded() {
-    const { queue, queueIndex, countdownSeconds, song, timing, lyricsOffsetMs, pitchShift } = get()
+    const { queue, queueIndex, countdownSeconds } = get()
     set({ playing: false })
-    // Game mode: show the result first; the countdown waits until it is dismissed.
-    const showingResult = song
-      ? useGame.getState().finish({
-          songId: song.id, title: song.title, notes: timing?.notes ?? null, lines: song.lyrics ?? [], lyricsOffsetMs, shift: pitchShift,
-        })
-      : false
     if (!queue.length) return
     if (hasNext(queue, queueIndex)) {
-      set({ phase: 'countdown', countdownLeft: countdownSeconds, countdownPaused: showingResult })
+      set({ phase: 'countdown', countdownLeft: countdownSeconds, countdownPaused: false })
     } else {
       set({ phase: 'end' })
     }

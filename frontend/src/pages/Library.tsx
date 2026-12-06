@@ -15,8 +15,6 @@ import { cn } from '@/lib/utils'
 import { formatRange } from '@/pitch/notes'
 import { t } from '@/i18n/pt-BR'
 import { usePlayer } from '@/store/player'
-import { useProfiles } from '@/store/profile'
-import { bestScores } from '@/api/scores'
 
 const STEP_ORDER = ['downloading', 'separating', 'lyrics', 'aligning', 'analyzing']
 
@@ -26,17 +24,13 @@ export function Library() {
   const [adding, setAdding] = useState(false)
   const [editing, setEditing] = useState<Song | null>(null)
 
-  const activeId = useProfiles((s) => s.activeId)
-  const [best, setBest] = useState<Record<string, number>>({})
-
   const refresh = useCallback(async () => {
     try {
       setSongs(await listSongs())
-      if (activeId !== null) setBest(await bestScores(activeId))
     } catch (e) {
       toast.error((e as Error).message)
     }
-  }, [activeId])
+  }, [])
 
   useEffect(() => { void refresh() }, [refresh])
 
@@ -100,7 +94,7 @@ export function Library() {
       ) : (
         <ul className="space-y-2">
           {filtered.map((song) => (
-            <SongRow key={song.id} song={song} best={best[song.id]} onEdit={() => setEditing(song)} onDelete={() => void remove(song)} onRetry={() => void retry(song)} onReanalyze={() => void reanalyze(song)} />
+            <SongRow key={song.id} song={song} onEdit={() => setEditing(song)} onDelete={() => void remove(song)} onRetry={() => void retry(song)} onReanalyze={() => void reanalyze(song)} />
           ))}
         </ul>
       )}
@@ -111,7 +105,7 @@ export function Library() {
   )
 }
 
-function SongRow({ song, best, onEdit, onDelete, onRetry, onReanalyze }: { song: Song; best?: number; onEdit: () => void; onDelete: () => void; onRetry: () => void; onReanalyze: () => void }) {
+function SongRow({ song, onEdit, onDelete, onRetry, onReanalyze }: { song: Song; onEdit: () => void; onDelete: () => void; onRetry: () => void; onReanalyze: () => void }) {
   const stepIndex = Math.max(0, STEP_ORDER.indexOf(song.step ?? 'downloading'))
   return (
     <li className="flex items-center gap-4 rounded-lg border bg-surface p-3">
@@ -135,7 +129,6 @@ function SongRow({ song, best, onEdit, onDelete, onRetry, onReanalyze }: { song:
         {song.status === 'ready' && (
           <div className="mt-1 flex flex-wrap items-center gap-2">
             <MatchBadge match={song.match} />
-            {best !== undefined && <span className="rounded-full border px-2 py-0.5 text-xs text-muted-foreground" title={t.game.best}>🏆 {best}</span>}
           </div>
         )}
         {song.status === 'processing' && (

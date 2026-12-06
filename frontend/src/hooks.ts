@@ -8,7 +8,7 @@ export function usePosition(active: boolean): number {
     let raf = 0
     const tick = () => {
       setPos((prev) => {
-        const next = engine.position()
+        const next = engine.heardPosition()
         return Math.abs(next - prev) >= 0.03 ? next : prev
       })
       raf = requestAnimationFrame(tick)

@@ -84,5 +84,8 @@ def delete_profile(profile_id: int, session: Session = Depends(get_session)) -> 
     profile = resolve_profile(session, profile_id)
     if session.query(Profile).count() <= 1:
         raise UserFacingError("Não é possível apagar o único perfil.")
-    session.delete(profile)  # voice profile and scores go with it (ON DELETE CASCADE)
+    from ..services.coach.takes import delete_files_of
+
+    delete_files_of(session, profile_id=profile.id)
+    session.delete(profile)  # voice profile and coach takes go with it (ON DELETE CASCADE)
     session.commit()

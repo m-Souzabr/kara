@@ -1,7 +1,7 @@
-import { useEffect, useRef } from 'react'
-import { useMemo } from 'react'
-import type { LyricLine, TimedNote, TimedWord } from '@/api/songs'
+import { useEffect, useMemo, useRef } from 'react'
+import type { AlignedLine, LyricLine, TimedNote, TimedWord } from '@/api/songs'
 import { buildLine, fill, type KaraokeLine } from '@/lyrics/karaoke'
+import { syncLines } from '@/lyrics/sync'
 import { currentIndex, interlude } from '@/lyrics/timeline'
 import { cn } from '@/lib/utils'
 
@@ -39,13 +39,16 @@ function KaraokeText({ line, position }: { line: KaraokeLine; position: number }
   )
 }
 
-export function LyricsView({ lines, position, offsetMs, words = NO_WORDS, notes = NO_NOTES, highlight = 'syllable' }: { lines: LyricLine[]; position: number; offsetMs: number; words?: TimedWord[]; notes?: TimedNote[]; highlight?: 'syllable' | 'line' }) {
+export function LyricsView({ lines: rawLines, position, offsetMs: rawOffset, words = NO_WORDS, notes = NO_NOTES, align = null, highlight = 'syllable' }: { lines: LyricLine[]; position: number; offsetMs: number; words?: TimedWord[]; notes?: TimedNote[]; align?: (AlignedLine | null)[] | null; highlight?: 'syllable' | 'line' }) {
+  // All times below are on the audio clock: the offset is already applied by syncLines.
+  const lines = useMemo(() => syncLines(rawLines, align, rawOffset), [rawLines, align, rawOffset])
+  const offsetMs = 0
   const box = useRef<HTMLDivElement>(null)
   const rows = useRef<(HTMLElement | null)[]>([])
   const idx = currentIndex(lines, position, offsetMs)
   const gap = interlude(lines, idx, position, offsetMs)
   const anchor = Math.max(idx, 0)
-  const karaoke = useMemo(() => (highlight === 'syllable' && idx >= 0 ? buildLine(lines, idx, words, offsetMs, notes) : null), [highlight, lines, idx, words, offsetMs, notes])
+  const karaoke = useMemo(() => (highlight === 'syllable' && idx >= 0 ? buildLine(lines, idx, words, offsetMs, notes, align?.[idx] ?? null) : null), [highlight, lines, idx, words, offsetMs, notes, align])
   const showGapRow = gap.active && lines[idx]?.text.trim() !== ''
 
   // Smoothly keep the current row centred.

@@ -1,4 +1,4 @@
-import type { LyricLine, TimedNote, TimedWord } from '@/api/songs'
+import type { AlignedLine, LyricLine, TimedNote, TimedWord } from '@/api/songs'
 import { splitSyllables } from './syllables'
 
 export interface Syllable {
@@ -44,12 +44,18 @@ function distribute(pieces: string[], start: number, end: number): Syllable[] {
  * user fixes the offset, lines and words agree, and so does the pitch line (also audio time).
  * Without Whisper words the time inside the line is estimated from the letters.
  */
-export function buildLine(lines: LyricLine[], idx: number, words: TimedWord[], offsetMs: number, notes: TimedNote[] = []): KaraokeLine | null {
+export function buildLine(
+  lines: LyricLine[], idx: number, words: TimedWord[], offsetMs: number, notes: TimedNote[] = [], aligned: AlignedLine | null = null,
+): KaraokeLine | null {
   const line = lines[idx]
   const tokens = line?.text.split(/\s+/).filter(Boolean) ?? []
   if (!line || tokens.length === 0) return null
   const start = line.t + offsetMs / 1000
   const nextStart = lines[idx + 1] ? lines[idx + 1].t + offsetMs / 1000 : Infinity
+
+  if (aligned && aligned.words.length === tokens.length) {
+    return { exact: true, words: fromAlignment(tokens, aligned, notes, nextStart) }
+  }
 
   const heard = words.filter((w) => w.s >= start - EARLY_S && w.s < nextStart - EARLY_S)
   if (heard.length > 0) {
@@ -111,6 +117,48 @@ function spreadWords(tokens: string[], start: number, end: number): KaraokeWord[
     cursor += ((end - start) * weights[i]) / total
     return { syllables: distribute(splitSyllables(tok), s, i === tokens.length - 1 ? end : cursor) }
   })
+}
+
+/** A gap longer than this between two syllables is a pause: the first one ends with its note. */
+const PAUSE_S = 0.35
+/** Without a note, a syllable before a pause lasts this long. */
+const DEFAULT_TAIL_S = 0.4
+
+/**
+ * Syllables timed by the aligner: each starts when its first letter is sung and fills until the
+ * next one starts. Before a pause (and at the end of the line) it ends when the sustained note
+ * under it ends, since letter alignment cannot tell how long a vowel is held.
+ */
+export function fromAlignment(tokens: string[], aligned: AlignedLine, notes: TimedNote[], nextStart: number): KaraokeWord[] {
+  const flat: { text: string; start: number | null; lastLetter: number | null; word: number }[] = []
+  tokens.forEach((token, wi) => {
+    const chars = aligned.words[wi].c
+    let k = 0
+    for (const piece of splitSyllables(token)) {
+      const len = Array.from(piece).length
+      const timed = chars.slice(k, k + len).filter((c): c is [number, number] => c !== null)
+      flat.push({ text: piece, start: timed.length ? timed[0][0] : null, lastLetter: timed.length ? timed[timed.length - 1][1] : null, word: wi })
+      k += len
+    }
+  })
+  // Untimed pieces (punctuation, digits) start where the previous one did, or at the next one.
+  for (let i = 0; i < flat.length; i++) {
+    if (flat[i].start !== null) continue
+    const prev = flat.slice(0, i).reverse().find((f) => f.start !== null)
+    const next = flat.slice(i + 1).find((f) => f.start !== null)
+    flat[i].start = prev?.lastLetter ?? next?.start ?? aligned.s
+  }
+  const syls: Syllable[] = flat.map((f, i) => {
+    const start = f.start!
+    const next = flat[i + 1]?.start ?? null
+    const lastLetter = Math.max(f.lastLetter ?? start, start)
+    if (next !== null && next - lastLetter < PAUSE_S) return { text: f.text, start, end: Math.max(next, start + 0.03) }
+    const note = notes.find((n) => n.t <= lastLetter + 0.1 && n.t + n.d > lastLetter)
+    const noteEnd = note ? note.t + note.d : lastLetter + DEFAULT_TAIL_S
+    const limit = Math.min(next ?? Infinity, nextStart)
+    return { text: f.text, start, end: Math.max(start + 0.05, Math.min(noteEnd, limit)) }
+  })
+  return tokens.map((_, wi) => ({ syllables: syls.filter((_, i) => flat[i].word === wi) }))
 }
 
 /** How much of a syllable has been sung at `pos`: 0..1 (linear fill). */

@@ -1,12 +1,15 @@
 import { Minus, Plus } from 'lucide-react'
 import { Button } from '@/components/ui/button'
 import { t } from '@/i18n/pt-BR'
+import { hasAlignment } from '@/lyrics/sync'
 import { usePlayer } from '@/store/player'
 
 const STEP_MS = 500
 
 export function LyricsOffset() {
   const { lyricsOffsetMs, setLyricsOffset } = usePlayer()
+  const aligned = usePlayer((s) => hasAlignment(s.timing?.align))
+  if (aligned) return <p className="text-sm text-success">{t.karaoke.aligned}</p>
   const label = `${lyricsOffsetMs > 0 ? '+' : lyricsOffsetMs < 0 ? '−' : ''}${(Math.abs(lyricsOffsetMs) / 1000).toLocaleString('pt-BR', { minimumFractionDigits: 1 })} s`
   return (
     <div className="flex items-center justify-center gap-3 text-sm">

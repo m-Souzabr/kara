@@ -9,7 +9,7 @@ import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
 import { dropPlayer, songsToPlay, togglePick } from '@/jam/plan'
 import { t } from '@/i18n/pt-BR'
-import { TOLERANCES, useGame } from '@/store/game'
+import { useGame } from '@/store/game'
 import { usePlayer } from '@/store/player'
 import { useProfiles } from '@/store/profile'
 import type { QueueItem } from '@/store/queue'
@@ -30,7 +30,7 @@ const nextKey = () => `p${++counter}`
 export function JamSetup() {
   const navigate = useNavigate()
   const profiles = useProfiles((s) => s.profiles)
-  const { tolerance, latencyMs, setTolerance, setLatency, setJam } = useGame()
+  const setJam = useGame((s) => s.setJam)
   const [players, setPlayers] = useState<Player[]>([])
   const [guest, setGuest] = useState('')
   const [playlists, setPlaylists] = useState<PlaylistSummary[]>([])
@@ -181,24 +181,6 @@ export function JamSetup() {
             </div>
           )
         )}
-      </div>
-
-      <div className="space-y-3 rounded-lg border bg-surface p-4">
-        <h2 className="font-medium">{t.jam.scoring}</h2>
-        <p className="text-sm text-warning">{t.game.headphones}</p>
-        <div className="flex flex-wrap items-end gap-4">
-          <label className="text-sm">
-            {t.game.tolerance}
-            <select className="mt-1 block h-8 rounded-lg border bg-surface px-2 text-sm" value={tolerance} onChange={(e) => setTolerance(Number(e.target.value))}>
-              {TOLERANCES.map((v) => <option key={v} value={v}>{t.game.toleranceOption(v)}</option>)}
-            </select>
-          </label>
-          <label className="text-sm">
-            {t.game.latency}
-            <input type="number" min={0} max={1000} step={10} value={latencyMs} className="mt-1 block h-8 w-24 rounded-lg border bg-surface px-2 text-sm" onChange={(e) => setLatency(Number(e.target.value))} />
-          </label>
-          <p className="min-w-40 flex-1 text-xs text-muted-foreground">{t.game.latencyHint}</p>
-        </div>
       </div>
 
       <div className="flex items-center gap-3">

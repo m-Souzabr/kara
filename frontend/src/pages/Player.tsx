@@ -10,12 +10,12 @@ import { Transport } from '@/components/player/Transport'
 import { CountdownScreen } from '@/components/CountdownScreen'
 import { EndScreen } from '@/components/EndScreen'
 import { PitchPanel } from '@/components/player/PitchPanel'
-import { PitchLine } from '@/components/player/PitchLine'
 import { QueuePanel } from '@/components/player/QueuePanel'
 import { Progress } from '@/components/ui/progress'
 import { engine } from '@/audio/engine'
 import { toggleFullscreen, useFullscreen, usePosition, useShortcuts } from '@/hooks'
 import { t } from '@/i18n/pt-BR'
+import { hasAlignment } from '@/lyrics/sync'
 import { usePlayer } from '@/store/player'
 import { useProfiles } from '@/store/profile'
 
@@ -34,7 +34,7 @@ function NextUp() {
 
 export function Player() {
   const { id } = useParams()
-  const { song, timing, highlight, setHighlight, pitchShift, loadState, loadError, progress, playing, lyricsOffsetMs, open, togglePlay, seekBy, findLyricsAgain, queue, queueIndex, phase, toggleCountdownPause, skipCountdown, preloadNext, exitQueue } = usePlayer()
+  const { song, timing, highlight, setHighlight, loadState, loadError, progress, playing, lyricsOffsetMs, open, togglePlay, seekBy, findLyricsAgain, queue, queueIndex, phase, toggleCountdownPause, skipCountdown, preloadNext, exitQueue } = usePlayer()
   const navigate = useNavigate()
 
   // Route -> player. In queue mode the store drives playback; a different song id means standalone play.
@@ -46,10 +46,21 @@ export function Player() {
     void open(id)
   }, [id, open, exitQueue])
 
-  // Player -> route: keep the URL on the song being played when the queue advances.
+  // Player -> route: keep the URL on the song being played when the queue advances. Only in queue
+  // mode, and read from the store (not this render): on mount the render still holds the previous
+  // song, which used to send the URL back to it and reopen the old song.
   useEffect(() => {
-    if (song && id && song.id !== id) navigate(`/tocar/${song.id}`, { replace: true })
+    const st = usePlayer.getState()
+    const current = st.queue[st.queueIndex]?.song.id
+    if (st.song && id && current === st.song.id && st.song.id !== id) navigate(`/tocar/${st.song.id}`, { replace: true })
   }, [song, id, navigate])
+
+  // Leaving the player pauses the song (no controls elsewhere); coming back resumes from there.
+  useEffect(() => () => {
+    if (!usePlayer.getState().playing) return
+    void engine.pause()
+    usePlayer.setState({ playing: false })
+  }, [])
 
   // Switching profile changes the compatibility verdict (voice range) of the open song.
   const activeProfile = useProfiles((s) => s.activeId)
@@ -109,7 +120,7 @@ export function Player() {
       </div>
       <div className="relative min-h-[30vh] flex-1 overflow-hidden rounded-lg border bg-surface" data-playing={playing}>
         {song.lyrics?.length ? (
-          <LyricsView lines={song.lyrics} position={position} offsetMs={lyricsOffsetMs} words={timing?.words} notes={timing?.notes ?? undefined} highlight={highlight} />
+          <LyricsView lines={song.lyrics} position={position} offsetMs={lyricsOffsetMs} words={timing?.words} notes={timing?.notes ?? undefined} align={timing?.align} highlight={highlight} />
         ) : (
           <div className="grid h-full place-items-center gap-3 p-6 text-center text-muted-foreground">
             <p>{t.player.noLyrics}</p>
@@ -118,13 +129,6 @@ export function Player() {
           </div>
         )}
       </div>
-      {timing?.notes?.length ? (
-        <div className="h-28 shrink-0 overflow-hidden rounded-lg border bg-surface">
-          <PitchLine notes={timing.notes} shift={pitchShift} />
-        </div>
-      ) : timing ? (
-        <p className="text-center text-xs text-muted-foreground">{t.karaoke.noContour}</p>
-      ) : null}
       {!full && song.lyrics_warning && <p className="text-center text-sm text-warning">{song.lyrics_warning}</p>}
       {!full && !!song.lyrics?.length && (
         <div className="flex flex-wrap items-center justify-center gap-6">
@@ -139,8 +143,8 @@ export function Player() {
           </div>
         </div>
       )}
-      {!full && !!song.lyrics?.length && highlight === 'syllable' && timing && timing.words.length === 0 && (
-        <p className="text-center text-xs text-muted-foreground">{t.karaoke.estimated}</p>
+      {!full && !!song.lyrics?.length && highlight === 'syllable' && timing && !hasAlignment(timing.align) && (
+        <p className="text-center text-xs text-muted-foreground">{timing.sync_pending ? t.karaoke.syncing : t.karaoke.estimated}</p>
       )}
       <Transport position={position} duration={duration} />
       {full ? (

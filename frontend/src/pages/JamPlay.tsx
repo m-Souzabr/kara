@@ -1,18 +1,14 @@
-import { Loader2, LogOut } from 'lucide-react'
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import { Loader2, LogOut, SkipForward } from 'lucide-react'
+import { useCallback, useEffect, useMemo, useRef } from 'react'
 import { Navigate, useNavigate } from 'react-router-dom'
-import { getJam, type JamState } from '@/api/jams'
 import { engine } from '@/audio/engine'
 import { CountdownScreen } from '@/components/CountdownScreen'
-import { GameResult } from '@/components/GameResult'
 import { Avatar } from '@/components/ProfileSwitcher'
 import { LyricsView } from '@/components/player/LyricsView'
-import { PitchLine } from '@/components/player/PitchLine'
 import { Button } from '@/components/ui/button'
-import { useGameMic } from '@/game/useGameMic'
 import { toggleFullscreen, usePosition, useShortcuts } from '@/hooks'
 import { t } from '@/i18n/pt-BR'
-import { flushSaves, useGame } from '@/store/game'
+import { useGame } from '@/store/game'
 import { usePlayer } from '@/store/player'
 
 /**
@@ -22,8 +18,7 @@ import { usePlayer } from '@/store/player'
 export function JamPlay() {
   const navigate = useNavigate()
   const jam = useGame((s) => s.jam)
-  const result = useGame((s) => s.result)
-  const { song, timing, loadState, loadError, playing, lyricsOffsetMs, pitchShift, queue, queueIndex, phase } = usePlayer()
+  const { song, timing, loadState, loadError, playing, lyricsOffsetMs, queue, queueIndex, phase } = usePlayer()
   const position = usePosition(loadState === 'ready')
 
   const leave = useCallback(() => {
@@ -47,7 +42,6 @@ export function JamPlay() {
     }
   }, [leave])
 
-  useGameMic(!!jam, exit)
 
   const pastHalf = engine.duration > 0 && position / engine.duration > 0.5
   const preloadNext = usePlayer((s) => s.preloadNext)
@@ -68,8 +62,7 @@ export function JamPlay() {
   return (
     <div className="fixed inset-0 z-40 flex flex-col gap-3 bg-background p-4">
       {phase === 'countdown' && <CountdownScreen />}
-      {phase === 'end' && !result && <JamSummary jamId={jam.id} onDone={exit} />}
-      <GameResult />
+      {phase === 'end' && <JamSummary onDone={exit} />}
       {loadState === 'error' && <p className="m-auto text-danger">{loadError}</p>}
       {loadState !== 'error' && (loadState !== 'ready' || !song) && <Loader2 className="m-auto size-10 animate-spin text-brand" />}
       {loadState === 'ready' && song && (
@@ -86,18 +79,16 @@ export function JamPlay() {
                 </li>
               ))}
             </ul>
-            <Button size="icon-sm" variant="ghost" className="ml-auto opacity-30 hover:opacity-100" aria-label={t.jam.exit} title={t.jam.exit} onClick={() => { if (window.confirm(t.jam.confirmExit)) exit() }}><LogOut /></Button>
+            <Button variant="secondary" className="ml-auto" title={t.jam.skip} aria-label={t.jam.skip} disabled={phase !== 'playing'} onClick={() => void usePlayer.getState().skipSong()}><SkipForward />{t.jam.skipShort}</Button>
+            <Button size="icon-sm" variant="ghost" className="opacity-30 hover:opacity-100" aria-label={t.jam.exit} title={t.jam.exit} onClick={() => { if (window.confirm(t.jam.confirmExit)) exit() }}><LogOut /></Button>
           </header>
           <div className="relative min-h-0 flex-1 overflow-hidden rounded-lg border bg-surface" data-playing={playing}>
             {song.lyrics?.length ? (
-              <LyricsView lines={song.lyrics} position={position} offsetMs={lyricsOffsetMs} words={timing?.words} notes={timing?.notes ?? undefined} />
+              <LyricsView lines={song.lyrics} position={position} offsetMs={lyricsOffsetMs} words={timing?.words} notes={timing?.notes ?? undefined} align={timing?.align} />
             ) : (
               <p className="grid h-full place-items-center text-muted-foreground">{t.player.noLyrics}</p>
             )}
           </div>
-          {timing?.notes?.length ? (
-            <div className="h-32 shrink-0 overflow-hidden rounded-lg border bg-surface"><PitchLine notes={timing.notes} shift={pitchShift} /></div>
-          ) : null}
           <footer className="flex items-center gap-4 text-sm text-muted-foreground">
             <div className="h-1 flex-1 overflow-hidden rounded bg-muted"><div className="h-full bg-brand" style={{ width: `${engine.duration ? (position / engine.duration) * 100 : 0}%` }} /></div>
             {next && (
@@ -113,26 +104,10 @@ export function JamPlay() {
   )
 }
 
-function JamSummary({ jamId, onDone }: { jamId: number; onDone: () => void }) {
-  const [state, setState] = useState<JamState | null>(null)
-  useEffect(() => {
-    void flushSaves().then(() => getJam(jamId)).then(setState).catch(() => undefined)
-  }, [jamId])
+function JamSummary({ onDone }: { onDone: () => void }) {
   return (
     <div role="dialog" aria-label={t.jam.finished} className="fixed inset-0 z-50 flex flex-col items-center justify-center gap-6 bg-background p-8 text-center">
       <p className="text-5xl font-bold text-brand">{t.jam.finished}</p>
-      {state?.standings.length === 0 && <p className="text-muted-foreground">{t.jam.noScores}</p>}
-      <ol className="w-full max-w-md space-y-2">
-        {state?.standings.map((s, i) => (
-          <li key={s.id} className="flex items-center gap-3 rounded-lg border bg-surface p-3">
-            <span className="w-6 text-lg font-bold text-muted-foreground">{i + 1}</span>
-            <Avatar name={s.name} color={s.color} />
-            <span className="flex-1 truncate text-left font-medium">{s.name}</span>
-            <span className="text-sm text-muted-foreground">{t.game.ranking.songs(s.songs)}</span>
-            <span className="w-12 text-right text-2xl font-bold tabular-nums text-brand">{s.score}</span>
-          </li>
-        ))}
-      </ol>
       <Button size="lg" className="h-12 px-6 text-base" onClick={onDone}>{t.jam.back}</Button>
     </div>
   )
