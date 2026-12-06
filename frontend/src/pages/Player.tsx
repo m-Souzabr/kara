@@ -10,16 +10,31 @@ import { Transport } from '@/components/player/Transport'
 import { CountdownScreen } from '@/components/CountdownScreen'
 import { EndScreen } from '@/components/EndScreen'
 import { PitchPanel } from '@/components/player/PitchPanel'
+import { PitchLine } from '@/components/player/PitchLine'
 import { QueuePanel } from '@/components/player/QueuePanel'
 import { Progress } from '@/components/ui/progress'
 import { engine } from '@/audio/engine'
-import { toggleFullscreen, usePosition, useShortcuts } from '@/hooks'
+import { toggleFullscreen, useFullscreen, usePosition, useShortcuts } from '@/hooks'
 import { t } from '@/i18n/pt-BR'
 import { usePlayer } from '@/store/player'
+import { useProfiles } from '@/store/profile'
+
+/** Fullscreen: the next songs of the playlist stay visible under the controls. */
+function NextUp() {
+  const { queue, queueIndex } = usePlayer()
+  const next = queue.slice(queueIndex + 1, queueIndex + 4)
+  if (!next.length) return null
+  return (
+    <p className="truncate text-center text-sm text-muted-foreground">
+      <span className="mr-2 uppercase">{t.queue.countdownNext}:</span>
+      {next.map((q) => q.song.title).join('  ·  ')}
+    </p>
+  )
+}
 
 export function Player() {
   const { id } = useParams()
-  const { song, loadState, loadError, progress, playing, lyricsOffsetMs, open, togglePlay, seekBy, findLyricsAgain, queue, queueIndex, phase, toggleCountdownPause, skipCountdown, preloadNext, exitQueue } = usePlayer()
+  const { song, timing, highlight, setHighlight, pitchShift, loadState, loadError, progress, playing, lyricsOffsetMs, open, togglePlay, seekBy, findLyricsAgain, queue, queueIndex, phase, toggleCountdownPause, skipCountdown, preloadNext, exitQueue } = usePlayer()
   const navigate = useNavigate()
 
   // Route -> player. In queue mode the store drives playback; a different song id means standalone play.
@@ -36,6 +51,12 @@ export function Player() {
     if (song && id && song.id !== id) navigate(`/tocar/${song.id}`, { replace: true })
   }, [song, id, navigate])
 
+  // Switching profile changes the compatibility verdict (voice range) of the open song.
+  const activeProfile = useProfiles((s) => s.activeId)
+  const refreshSong = usePlayer((s) => s.refreshSong)
+  useEffect(() => { void refreshSong().catch(() => undefined) }, [activeProfile, refreshSong])
+
+  const full = useFullscreen()
   const position = usePosition(loadState === 'ready')
   const duration = engine.duration
 
@@ -78,7 +99,7 @@ export function Player() {
     <>
     {phase === 'countdown' && <CountdownScreen />}
     {phase === 'end' && <EndScreen />}
-    <section className="flex h-[calc(100vh-6rem)] min-h-[40rem] flex-col gap-4">
+    <section className={full ? 'fixed inset-0 z-40 flex flex-col gap-3 bg-background p-4' : 'flex h-[calc(100vh-6rem)] min-h-[40rem] flex-col gap-4'}>
       <div className="flex items-start gap-3">
         <Link to="/" aria-label={t.player.back} className="mt-1 text-muted-foreground hover:text-foreground"><ArrowLeft /></Link>
         <div>
@@ -88,7 +109,7 @@ export function Player() {
       </div>
       <div className="relative min-h-[30vh] flex-1 overflow-hidden rounded-lg border bg-surface" data-playing={playing}>
         {song.lyrics?.length ? (
-          <LyricsView lines={song.lyrics} position={position} offsetMs={lyricsOffsetMs} />
+          <LyricsView lines={song.lyrics} position={position} offsetMs={lyricsOffsetMs} words={timing?.words} notes={timing?.notes ?? undefined} highlight={highlight} />
         ) : (
           <div className="grid h-full place-items-center gap-3 p-6 text-center text-muted-foreground">
             <p>{t.player.noLyrics}</p>
@@ -97,18 +118,41 @@ export function Player() {
           </div>
         )}
       </div>
-      {song.lyrics_warning && <p className="text-center text-sm text-warning">{song.lyrics_warning}</p>}
-      {!!song.lyrics?.length && (
+      {timing?.notes?.length ? (
+        <div className="h-28 shrink-0 overflow-hidden rounded-lg border bg-surface">
+          <PitchLine notes={timing.notes} shift={pitchShift} />
+        </div>
+      ) : timing ? (
+        <p className="text-center text-xs text-muted-foreground">{t.karaoke.noContour}</p>
+      ) : null}
+      {!full && song.lyrics_warning && <p className="text-center text-sm text-warning">{song.lyrics_warning}</p>}
+      {!full && !!song.lyrics?.length && (
         <div className="flex flex-wrap items-center justify-center gap-6">
           <LyricsOffset />
           <LyricsActions song={song} withTranscribe={false} />
+          <div className="flex items-center gap-1" role="group" aria-label={t.karaoke.highlight}>
+            {(['syllable', 'line'] as const).map((mode) => (
+              <Button key={mode} size="sm" variant={highlight === mode ? 'default' : 'secondary'} aria-pressed={highlight === mode} onClick={() => setHighlight(mode)}>
+                {t.karaoke[mode]}
+              </Button>
+            ))}
+          </div>
         </div>
       )}
+      {!full && !!song.lyrics?.length && highlight === 'syllable' && timing && timing.words.length === 0 && (
+        <p className="text-center text-xs text-muted-foreground">{t.karaoke.estimated}</p>
+      )}
       <Transport position={position} duration={duration} />
-      <MixPanel />
-      <PitchPanel />
-      <QueuePanel />
-      <p className="text-center text-xs text-muted-foreground">{t.player.shortcuts}</p>
+      {full ? (
+        <NextUp />
+      ) : (
+        <>
+          <MixPanel />
+          <PitchPanel />
+          <QueuePanel />
+          <p className="text-center text-xs text-muted-foreground">{t.player.shortcuts}</p>
+        </>
+      )}
     </section>
     </>
   )

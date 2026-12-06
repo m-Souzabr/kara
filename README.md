@@ -7,8 +7,10 @@ App pessoal de karaokê que roda **localmente** no seu computador e abre no nave
 3. Busca a letra com marcação de tempo no LRCLIB. Se só houver letra simples (ou você colar uma), alinha com a voz usando o Whisper (OpenAI).
 4. Toque com a voz zerada, controle o volume de cada faixa, monte playlists com contagem de 10 s entre as músicas.
 5. Descubra a faixa de notas da sua voz e veja se cada música encaixa; transponha o tom sem mudar a velocidade.
+6. Acompanhe a letra sílaba por sílaba, com uma linha que mostra as notas da melodia subindo e descendo.
+7. Vários perfis no mesmo app, e um **modo jogo** que dá nota por música (afinação e acompanhamento) e diz o principal motivo da nota.
 
-> **Uso estritamente pessoal.** Baixar áudio do YouTube pode contrariar os termos de serviço do YouTube; use por sua conta e risco. O servidor escuta **somente em `127.0.0.1`**, sem login, para um único usuário. Não hospede publicamente nem compartilhe.
+> **Uso estritamente pessoal.** Baixar áudio do YouTube pode contrariar os termos de serviço do YouTube; use por sua conta e risco. O servidor escuta **somente em `127.0.0.1`**, sem login (os perfis são só uma escolha, sem senha). Não hospede publicamente nem compartilhe.
 
 ## Requisitos
 
@@ -103,6 +105,10 @@ Os clientes externos (Replicate, OpenAI, LRCLIB) são testados com mocks.
 - **Player:** Espaço pausa/retoma, ← → voltam/avançam 5 s, **F** tela cheia. Presets de mix (Karaokê, Original, Voz guia, Sem bateria) e sliders por faixa; o mix, o tom e o atraso da letra são salvos **por música**.
 - **Playlists:** arraste para reordenar (ou use ↑/↓). **Iniciar playlist** toca tudo em sequência; entre as músicas há a contagem com a próxima e as duas seguintes (Espaço pausa a contagem, Enter pula).
 - **Minha voz:** calibração guiada pelo microfone (nota mais grave e mais aguda confortáveis). Depois disso a Biblioteca mostra o selo **No seu tom / Ajustar +N / Fora da sua faixa**, e o player oferece **Aplicar tom sugerido**.
+- **Letra por sílaba:** a sílaba atual é preenchida em tempo real (estilo karaokê). Sem tempo por palavra, o tempo dentro da linha é **estimado** pelo número de letras; **Sincronizar por palavra (IA)** gasta uma transcrição do Whisper (uma vez por música) para usar os tempos reais. O botão **Por linha** volta ao destaque antigo.
+- **Linha de notas:** abaixo da letra, as notas da melodia rolam com a música; a linha entre elas fica verde quando a próxima nota é mais aguda e âmbar quando é mais grave, e acompanha a troca de tom. Músicas analisadas antes desta versão precisam de **Reanalisar tom** (ícone na Biblioteca) para gerar o contorno.
+- **Perfis:** o seletor no topo troca o perfil ativo (lembrado entre sessões); o ícone ao lado cria, renomeia, muda a cor e apaga perfis. **Minha voz**, os selos de compatibilidade e as pontuações são por perfil; biblioteca, playlists e os ajustes de mix, tom e atraso da letra continuam **por música** e compartilhados. Na primeira execução depois da atualização, a faixa de voz existente vira o "Perfil 1".
+- **Jam session (modo jogo):** a tela **Jam** monta a sessão: adicione jogadores (um perfil existente ou só um nome de convidado), escolha a playlist e marque, em cada música, quem canta (uma música com mais de um jogador é cantada em conjunto e a nota vale para todos; músicas sem ninguém são puladas). A tolerância de afinação e o atraso do microfone ficam nessa tela. **Iniciar Jam** abre o modo de jogo, que mostra só a música, a letra por sílaba, a linha de notas, quem canta e quem é o próximo, sem mixer, tom ou configurações (Espaço pausa, F tela cheia, Enter pula a contagem). A nota (0 a 100) soma **afinação** (dentro da tolerância, em qualquer oitava, seguindo o tom salvo da música) e **acompanhamento** (cantou onde havia voz, entrando no tempo); ao fim de cada música aparecem a nota, o **principal motivo** (ex.: "Afinação baixa nos agudos") e os versos que mais custaram pontos, e no final a classificação da sessão. Jogadores com perfil também gravam no histórico e no **Ranking**; convidados só contam na sessão. Use fones de ouvido.
 - **Configurações:** duração da contagem, volume padrão da voz, duração máxima de música, estado do ambiente e versão do yt-dlp.
 
 ## Decisões técnicas
@@ -113,6 +119,11 @@ Os clientes externos (Replicate, OpenAI, LRCLIB) são testados com mocks.
 - **Transposição de tom:** SoundTouch AudioWorklet (`@soundtouchjs/audio-worklet`), aplicado uma vez depois da soma das faixas e ignorado quando o tom é 0. Aceita mudança durante a reprodução. *Não foi feito teste de escuta para comparar com alternativas (Tone.js `PitchShift`, ou `ffmpeg rubberband` no servidor, o plano B); se a qualidade não agradar, troque a implementação em `frontend/src/audio/engine.ts`.* O nó de transposição acrescenta uma pequena latência; se a letra parecer adiantada com tom transposto, use o ajuste de atraso da letra.
 - **Letra:** LRCLIB (`/get`, depois `/search` com tolerância de 5 s). O alinhamento com Whisper usa `difflib.SequenceMatcher` sobre tokens normalizados, com interpolação nas linhas sem âncora; as palavras transcritas ficam em cache (`words.json`) para não pagar duas vezes.
 - **Tom e faixa da música:** `librosa.pyin` no stem de voz (percentis 5/95) e perfis de Krumhansl-Schmuckler para o tom (aproximado).
+- **Contorno de notas:** o mesmo `librosa.pyin` do stem de voz é segmentado em notas estáveis (mudança de mais de 0,8 semitom ou pausa > 2 quadros) e salvo em `notes.json` na pasta da música; `GET /api/songs/{id}/timing` devolve as notas e as palavras do Whisper (`words.json`).
+- **Sílabas:** divisão aproximada em português (`frontend/src/lyrics/syllables.ts`) e tempo proporcional às letras dentro da palavra. As linhas seguem o atraso da letra; os tempos do Whisper e as notas já são tempo de áudio e por isso não são deslocados pelo atraso (depois de acertar o atraso, tudo coincide).
+- **Perfis:** tabela `profiles`; `voice_profile.profile_id`. A migração do SQLite é idempotente (`db.migrate`). Rotas `/api/profiles`, `/api/voice-profile?profile_id=` e `?profile_id=` em `/api/songs`. O perfil ativo fica em `localStorage`.
+- **Jam:** tabelas `jams`, `jam_players`, `jam_picks`, `jam_results`; rotas `/api/jams` (criar, ler com classificação, gravar resultado). O resultado de uma música é gravado para cada jogador que a escolheu; quem tem perfil também recebe um registro em `scores`.
+- **Pontuação:** calculada no navegador (`frontend/src/game/scoring.ts`, pura e testada) e gravada em `scores` (`POST /api/scores`; `GET /api/scores`, `/best`, `/ranking`). Metade da nota é afinação e metade é acompanhamento; cada ponto perdido é atribuído a um motivo (silêncio, atraso, afinação baixa/alta em agudos/graves) e o maior vira o principal motivo.
 - **Compatibilidade:** `backend/app/services/pitch_match.py` testa deslocamentos de −12 a +12 semitons e escolhe o de menor excesso (empate: menor |deslocamento|).
 
 ## Solução de problemas
@@ -142,4 +153,4 @@ Os clientes externos (Replicate, OpenAI, LRCLIB) são testados com mocks.
 
 ## Fora do escopo
 
-Upload de arquivos de áudio, comandos em linguagem natural, versão mobile, destaque palavra a palavra, gravação da voz do usuário, pontuação e vídeo.
+Upload de arquivos de áudio, comandos em linguagem natural, versão mobile, gravação da voz do usuário e vídeo.

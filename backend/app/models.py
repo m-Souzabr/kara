@@ -66,10 +66,22 @@ class PlaylistItem(Base):
     position: Mapped[int] = mapped_column(Integer)
 
 
+class Profile(Base):
+    """A person using the app (no login: switching is just a choice)."""
+
+    __tablename__ = "profiles"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
+    name: Mapped[str] = mapped_column(String)
+    color: Mapped[str] = mapped_column(String, default="#8b5cf6")
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+
+
 class VoiceProfile(Base):
     __tablename__ = "voice_profile"
 
-    id: Mapped[int] = mapped_column(Integer, primary_key=True, default=1)
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
+    profile_id: Mapped[int | None] = mapped_column(ForeignKey("profiles.id", ondelete="CASCADE"), nullable=True, unique=True)
     low_midi: Mapped[int] = mapped_column(Integer)
     high_midi: Mapped[int] = mapped_column(Integer)
     updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow, onupdate=utcnow)
@@ -80,3 +92,61 @@ class AppSetting(Base):
 
     key: Mapped[str] = mapped_column(String, primary_key=True)
     value: Mapped[str] = mapped_column(String)
+
+
+class Score(Base):
+    """One game-mode result: a profile singing a song."""
+
+    __tablename__ = "scores"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
+    profile_id: Mapped[int] = mapped_column(ForeignKey("profiles.id", ondelete="CASCADE"))
+    song_id: Mapped[str] = mapped_column(ForeignKey("songs.id", ondelete="CASCADE"))
+    score: Mapped[int] = mapped_column(Integer)
+    pitch_score: Mapped[int] = mapped_column(Integer)
+    follow_score: Mapped[int] = mapped_column(Integer)
+    pitch_shift: Mapped[int] = mapped_column(Integer, default=0)
+    details_json: Mapped[str] = mapped_column(Text, default="{}")
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+
+
+class Jam(Base):
+    """A jam session (issue #14): players + playlist + who sings what."""
+
+    __tablename__ = "jams"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
+    playlist_id: Mapped[int | None] = mapped_column(ForeignKey("playlists.id", ondelete="SET NULL"), nullable=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+
+
+class JamPlayer(Base):
+    __tablename__ = "jam_players"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
+    jam_id: Mapped[int] = mapped_column(ForeignKey("jams.id", ondelete="CASCADE"))
+    profile_id: Mapped[int | None] = mapped_column(ForeignKey("profiles.id", ondelete="SET NULL"), nullable=True)
+    name: Mapped[str] = mapped_column(String)
+    color: Mapped[str] = mapped_column(String, default="#8b5cf6")
+
+
+class JamPick(Base):
+    __tablename__ = "jam_picks"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
+    jam_id: Mapped[int] = mapped_column(ForeignKey("jams.id", ondelete="CASCADE"))
+    song_id: Mapped[str] = mapped_column(ForeignKey("songs.id", ondelete="CASCADE"))
+    player_id: Mapped[int] = mapped_column(ForeignKey("jam_players.id", ondelete="CASCADE"))
+
+
+class JamResult(Base):
+    __tablename__ = "jam_results"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
+    jam_id: Mapped[int] = mapped_column(ForeignKey("jams.id", ondelete="CASCADE"))
+    song_id: Mapped[str] = mapped_column(ForeignKey("songs.id", ondelete="CASCADE"))
+    player_id: Mapped[int] = mapped_column(ForeignKey("jam_players.id", ondelete="CASCADE"))
+    score: Mapped[int] = mapped_column(Integer)
+    pitch_score: Mapped[int] = mapped_column(Integer)
+    follow_score: Mapped[int] = mapped_column(Integer)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)

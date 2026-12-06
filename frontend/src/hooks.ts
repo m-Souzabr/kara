@@ -82,3 +82,14 @@ export function toggleFullscreen() {
   if (document.fullscreenElement) void document.exitFullscreen()
   else void document.documentElement.requestFullscreen()
 }
+
+/** True while the browser is in fullscreen. */
+export function useFullscreen(): boolean {
+  const [full, setFull] = useState(!!document.fullscreenElement)
+  useEffect(() => {
+    const on = () => setFull(!!document.fullscreenElement)
+    document.addEventListener('fullscreenchange', on)
+    return () => document.removeEventListener('fullscreenchange', on)
+  }, [])
+  return full
+}

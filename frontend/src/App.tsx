@@ -1,23 +1,33 @@
+import { useEffect } from 'react'
 import { BrowserRouter, NavLink, Route, Routes } from 'react-router-dom'
+import { ProfileSwitcher } from '@/components/ProfileSwitcher'
 import { Toaster } from '@/components/ui/sonner'
 import { TooltipProvider } from '@/components/ui/tooltip'
 import { t } from '@/i18n/pt-BR'
 import { cn } from '@/lib/utils'
+import { JamPlay } from '@/pages/JamPlay'
+import { JamSetup } from '@/pages/JamSetup'
 import { Library } from '@/pages/Library'
 import { MyVoice } from '@/pages/MyVoice'
 import { PlaylistDetail } from '@/pages/PlaylistDetail'
 import { Playlists } from '@/pages/Playlists'
 import { Player } from '@/pages/Player'
+import { Ranking } from '@/pages/Ranking'
 import { Settings } from '@/pages/Settings'
+import { useProfiles } from '@/store/profile'
 
 const links = [
   { to: '/', label: t.nav.library },
   { to: '/playlists', label: t.nav.playlists },
+  { to: '/jam', label: t.nav.jam },
+  { to: '/ranking', label: t.nav.ranking },
   { to: '/minha-voz', label: t.nav.myVoice },
   { to: '/configuracoes', label: t.nav.settings },
 ]
 
 export default function App() {
+  const { loaded, error, init } = useProfiles()
+  useEffect(() => { void init() }, [init])
   return (
     <BrowserRouter>
       <TooltipProvider>
@@ -36,17 +46,23 @@ export default function App() {
                 {l.label}
               </NavLink>
             ))}
+            <ProfileSwitcher />
           </nav>
         </header>
         <main className="mx-auto max-w-5xl p-4">
+          {!loaded ? <p className="text-muted-foreground">{t.common.loading}</p> : error ? <p className="text-danger">{t.profiles.loadError} {error}</p> : (
           <Routes>
             <Route path="/" element={<Library />} />
             <Route path="/tocar/:id" element={<Player />} />
             <Route path="/playlists" element={<Playlists />} />
             <Route path="/playlists/:id" element={<PlaylistDetail />} />
+            <Route path="/jam" element={<JamSetup />} />
+            <Route path="/jam/jogo" element={<JamPlay />} />
+            <Route path="/ranking" element={<Ranking />} />
             <Route path="/minha-voz" element={<MyVoice />} />
             <Route path="/configuracoes" element={<Settings />} />
           </Routes>
+          )}
         </main>
         <Toaster />
       </TooltipProvider>

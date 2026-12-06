@@ -1,7 +1,8 @@
 import { create } from 'zustand'
 import { getSettings } from '@/api/settings'
-import { getSong, patchSong, searchLyricsAgain, type SongDetail, type StemName } from '@/api/songs'
+import { getSong, getTiming, patchSong, searchLyricsAgain, syncWords, type SongDetail, type StemName, type Timing } from '@/api/songs'
 import { engine, loadSongBuffers, type LoadedSong } from '@/audio/engine'
+import { resetFrames, useGame } from './game'
 import { hasNext, hasPrevious, type QueueItem } from './queue'
 
 export type Mix = Record<StemName, number>
@@ -24,12 +25,17 @@ interface OpenOptions {
 
 interface PlayerState {
   song: SongDetail | null
+  /** Note contour and Whisper word times of the open song (null while loading). */
+  timing: Timing | null
   loadState: LoadState
   loadError: string | null
   progress: number
   playing: boolean
   mix: Mix
   lyricsOffsetMs: number
+  /** Lyrics highlight: per syllable (karaoke fill) or the whole current line. */
+  highlight: 'syllable' | 'line'
+  setHighlight: (mode: 'syllable' | 'line') => void
   pitchShift: number
   muted: Record<StemName, boolean>
 
@@ -53,6 +59,8 @@ interface PlayerState {
   setPitchShift: (semitones: number) => void
   refreshSong: () => Promise<void>
   findLyricsAgain: () => Promise<void>
+  loadTiming: () => Promise<void>
+  syncWordTimes: () => Promise<void>
   applySong: (song: SongDetail) => void
   close: () => void
 
@@ -93,12 +101,18 @@ function pushMixToEngine(mix: Mix, muted: Record<StemName, boolean>) {
 
 export const usePlayer = create<PlayerState>((set, get) => ({
   song: null,
+  timing: null,
   loadState: 'idle',
   loadError: null,
   progress: 0,
   playing: false,
   mix: { vocals: 0, drums: 1, bass: 1, other: 1 },
   lyricsOffsetMs: 0,
+  highlight: localStorage.getItem('kara.highlight') === 'line' ? 'line' : 'syllable',
+  setHighlight(mode) {
+    localStorage.setItem('kara.highlight', mode)
+    set({ highlight: mode })
+  },
   pitchShift: 0,
   muted: NOT_MUTED,
   playlistId: null,
@@ -121,7 +135,9 @@ export const usePlayer = create<PlayerState>((set, get) => ({
     }
     const seq = ++openSeq
     engine.unload()
-    set({ song: null, loadState: 'loading', loadError: null, progress: 0, playing: false, muted: NOT_MUTED })
+    resetFrames()
+    useGame.getState().dismiss()
+    set({ song: null, timing: null, loadState: 'loading', loadError: null, progress: 0, playing: false, muted: NOT_MUTED })
     try {
       const song = await getSong(id)
       if (seq !== openSeq) return
@@ -135,6 +151,7 @@ export const usePlayer = create<PlayerState>((set, get) => ({
       pushMixToEngine(song.mix, NOT_MUTED)
       set({ song, mix: song.mix, lyricsOffsetMs: song.lyrics_offset_ms, pitchShift: song.pitch_shift_semitones, loadState: 'ready' })
       void engine.setPitchSemitones(song.pitch_shift_semitones).catch(() => undefined)
+      void get().loadTiming()
       if (opts?.autoplay) {
         await engine.play()
         set({ playing: engine.playing })
@@ -215,10 +232,28 @@ export const usePlayer = create<PlayerState>((set, get) => ({
     if (id) set({ song: await searchLyricsAgain(id) })
   },
 
+  async loadTiming() {
+    const id = get().song?.id
+    if (!id) return
+    try {
+      const timing = await getTiming(id)
+      if (get().song?.id === id) set({ timing })
+    } catch {
+      if (get().song?.id === id) set({ timing: { notes: null, words: [] } })
+    }
+  },
+
+  async syncWordTimes() {
+    const id = get().song?.id
+    if (!id) return
+    const timing = await syncWords(id)
+    if (get().song?.id === id) set({ timing })
+  },
+
   close() {
     engine.unload()
     preload = null
-    set({ song: null, loadState: 'idle', playing: false, progress: 0 })
+    set({ song: null, timing: null, loadState: 'idle', playing: false, progress: 0 })
   },
 
   // -- playlist queue ------------------------------------------------------
@@ -311,11 +346,17 @@ export const usePlayer = create<PlayerState>((set, get) => ({
   },
 
   handleEnded() {
-    const { queue, queueIndex, countdownSeconds } = get()
+    const { queue, queueIndex, countdownSeconds, song, timing, lyricsOffsetMs, pitchShift } = get()
     set({ playing: false })
+    // Game mode: show the result first; the countdown waits until it is dismissed.
+    const showingResult = song
+      ? useGame.getState().finish({
+          songId: song.id, title: song.title, notes: timing?.notes ?? null, lines: song.lyrics ?? [], lyricsOffsetMs, shift: pitchShift,
+        })
+      : false
     if (!queue.length) return
     if (hasNext(queue, queueIndex)) {
-      set({ phase: 'countdown', countdownLeft: countdownSeconds, countdownPaused: false })
+      set({ phase: 'countdown', countdownLeft: countdownSeconds, countdownPaused: showingResult })
     } else {
       set({ phase: 'end' })
     }

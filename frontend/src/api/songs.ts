@@ -1,4 +1,5 @@
 import { api } from './client'
+import { profileQuery } from './profiles'
 
 export type SongStatus = 'processing' | 'ready' | 'error'
 
@@ -50,7 +51,7 @@ export interface Preview {
   exceeds_limit: boolean
 }
 
-export const listSongs = () => api<Song[]>('/songs')
+export const listSongs = () => api<Song[]>(`/songs${profileQuery()}`)
 export const previewSong = (url: string) => api<Preview>('/songs/preview', { method: 'POST', body: JSON.stringify({ url }) })
 export const createSong = (body: { url: string; title: string; artist: string; language: string | null }) =>
   api<Song>('/songs', { method: 'POST', body: JSON.stringify(body) })
@@ -70,9 +71,32 @@ export interface SongDetail extends Song {
   has_plain_lyrics: boolean
 }
 
-export const getSong = (id: string) => api<SongDetail>(`/songs/${id}`)
+export const getSong = (id: string) => api<SongDetail>(`/songs/${id}${profileQuery()}`)
 export const searchLyricsAgain = (id: string) => api<SongDetail>(`/songs/${id}/lyrics/search`, { method: 'POST' })
 export const pasteLyrics = (id: string, text: string) =>
   api<SongDetail>(`/songs/${id}/lyrics`, { method: 'POST', body: JSON.stringify({ text }) })
 export const transcribeLyrics = (id: string) => api<SongDetail>(`/songs/${id}/lyrics/transcribe`, { method: 'POST' })
-export const reanalyzeSong = (id: string) => api<SongDetail>(`/songs/${id}/reanalyze`, { method: 'POST' })
+export const reanalyzeSong = (id: string) => api<SongDetail>(`/songs/${id}/reanalyze${profileQuery()}`, { method: 'POST' })
+
+/** A stable sung note of the original vocals (seconds, MIDI of the original key). */
+export interface TimedNote {
+  t: number
+  d: number
+  midi: number
+}
+
+/** A word heard by Whisper (seconds). */
+export interface TimedWord {
+  w: string
+  s: number
+  e: number
+}
+
+export interface Timing {
+  /** null: the song was analysed before contours existed ("Reanalisar tom" generates it). */
+  notes: TimedNote[] | null
+  words: TimedWord[]
+}
+
+export const getTiming = (id: string) => api<Timing>(`/songs/${id}/timing`)
+export const syncWords = (id: string) => api<Timing>(`/songs/${id}/words`, { method: 'POST' })

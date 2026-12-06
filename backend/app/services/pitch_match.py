@@ -38,11 +38,11 @@ def compute_match(user_low: float | None, user_high: float | None, song_low: flo
     }
 
 
-def match_for_song(session, song) -> dict[str, Any] | None:  # noqa: ANN001
-    """Match against the stored voice profile; None if there is no profile (no badge)."""
-    from ..models import VoiceProfile
+def match_for_song(session, song, profile_id: int | None = None) -> dict[str, Any] | None:  # noqa: ANN001
+    """Match against a profile's voice range (default: first profile); None if it has none (no badge)."""
+    from .profiles import voice_for
 
-    profile = session.get(VoiceProfile, 1)
+    profile = voice_for(session, profile_id)
     if profile is None:
         return None
     return compute_match(profile.low_midi, profile.high_midi, song.pitch_low_midi, song.pitch_high_midi)

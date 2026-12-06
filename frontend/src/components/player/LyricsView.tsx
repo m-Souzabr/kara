@@ -1,5 +1,7 @@
 import { useEffect, useRef } from 'react'
-import type { LyricLine } from '@/api/songs'
+import { useMemo } from 'react'
+import type { LyricLine, TimedNote, TimedWord } from '@/api/songs'
+import { buildLine, fill, type KaraokeLine } from '@/lyrics/karaoke'
 import { currentIndex, interlude } from '@/lyrics/timeline'
 import { cn } from '@/lib/utils'
 
@@ -13,12 +15,37 @@ function Dots({ lit }: { lit: number }) {
   )
 }
 
-export function LyricsView({ lines, position, offsetMs }: { lines: LyricLine[]; position: number; offsetMs: number }) {
+const NO_WORDS: TimedWord[] = []
+const NO_NOTES: TimedNote[] = []
+
+/** The current line with a left-to-right fill that advances syllable by syllable. */
+function KaraokeText({ line, position }: { line: KaraokeLine; position: number }) {
+  return (
+    <>
+      {line.words.map((word, wi) => (
+        <span key={wi}>
+          {wi > 0 && ' '}
+          <span className="inline-block whitespace-nowrap">
+            {word.syllables.map((syl, si) => (
+              <span key={si} className="relative inline-block whitespace-pre">
+                <span className="text-foreground/70">{syl.text}</span>
+                <span aria-hidden className="absolute left-0 top-0 overflow-hidden whitespace-pre text-brand" style={{ width: `${fill(syl, position) * 100}%` }}>{syl.text}</span>
+              </span>
+            ))}
+          </span>
+        </span>
+      ))}
+    </>
+  )
+}
+
+export function LyricsView({ lines, position, offsetMs, words = NO_WORDS, notes = NO_NOTES, highlight = 'syllable' }: { lines: LyricLine[]; position: number; offsetMs: number; words?: TimedWord[]; notes?: TimedNote[]; highlight?: 'syllable' | 'line' }) {
   const box = useRef<HTMLDivElement>(null)
   const rows = useRef<(HTMLElement | null)[]>([])
   const idx = currentIndex(lines, position, offsetMs)
   const gap = interlude(lines, idx, position, offsetMs)
   const anchor = Math.max(idx, 0)
+  const karaoke = useMemo(() => (highlight === 'syllable' && idx >= 0 ? buildLine(lines, idx, words, offsetMs, notes) : null), [highlight, lines, idx, words, offsetMs, notes])
   const showGapRow = gap.active && lines[idx]?.text.trim() !== ''
 
   // Smoothly keep the current row centred.
@@ -52,7 +79,7 @@ export function LyricsView({ lines, position, offsetMs }: { lines: LyricLine[]; 
                 )}
                 style={{ fontSize: 'var(--lyric-size)' }}
               >
-                {blank ? '♪' : line.text}
+                {dist === 0 && karaoke ? <KaraokeText line={karaoke} position={position} /> : blank ? '♪' : line.text}
               </p>
               {dist === 0 && showGapRow && (
                 <div className="mt-6 text-4xl text-brand">{gap.dots > 0 ? <Dots lit={gap.dots} /> : '♪'}</div>

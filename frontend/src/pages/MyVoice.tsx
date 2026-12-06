@@ -8,6 +8,7 @@ import { highMidiFrom, lowMidiFrom, rangeLooksTooNarrow, stableNotes, type Readi
 import { micErrorMessage, startMic } from '@/pitch/mic'
 import { formatRange, midiToNoteName } from '@/pitch/notes'
 import { t } from '@/i18n/pt-BR'
+import { useActiveProfile, useProfiles } from '@/store/profile'
 
 const CAPTURE_MS = 10_000
 const NOTE_OPTIONS = Array.from({ length: 61 }, (_, i) => 36 + i) // Dó2..Dó7
@@ -20,13 +21,19 @@ export function MyVoice() {
   const [low, setLow] = useState<number | null>(null)
   const [high, setHigh] = useState<number | null>(null)
 
-  useEffect(() => { getVoiceProfile().then(setSaved).catch(() => undefined) }, [])
+  const profile = useActiveProfile()
+  const reloadProfiles = useProfiles((s) => s.reload)
+  useEffect(() => {
+    setStep('idle')
+    setSaved(null)
+    getVoiceProfile().then(setSaved).catch(() => undefined)
+  }, [profile?.id])
 
   const begin = () => { setLow(null); setHigh(null); setStep('low') }
 
   return (
     <section className="mx-auto max-w-xl space-y-5">
-      <h1 className="text-2xl font-bold">{t.myVoice.title}</h1>
+      <h1 className="text-2xl font-bold">{t.myVoice.title}{profile && <span className="ml-2 text-base font-normal text-muted-foreground">· {profile.name}</span>}</h1>
       {step === 'idle' && (
         <div className="space-y-4">
           <p className="text-muted-foreground">{t.myVoice.intro}</p>
@@ -45,7 +52,7 @@ export function MyVoice() {
         <CaptureStep key="high" title={t.myVoice.step2Title} text={t.myVoice.step2} onDone={(notes) => { setHigh(highMidiFrom(notes)); setStep('result') }} />
       )}
       {step === 'result' && (
-        <Result low={low} high={high} onRedo={begin} onSaved={(p) => { setSaved(p); setStep('idle') }} />
+        <Result low={low} high={high} onRedo={begin} onSaved={(p) => { setSaved(p); setStep('idle'); void reloadProfiles() }} />
       )}
     </section>
   )

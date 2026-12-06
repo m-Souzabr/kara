@@ -7,6 +7,7 @@ from sqlalchemy.orm import Session
 from ..db import get_session
 from ..errors import UserFacingError
 from ..models import VoiceProfile
+from ..services.profiles import resolve_profile, voice_for
 
 router = APIRouter(prefix="/voice-profile")
 
@@ -23,18 +24,20 @@ def _out(profile: VoiceProfile | None) -> dict:
 
 
 @router.get("")
-def read_profile(session: Session = Depends(get_session)) -> dict:
-    return _out(session.get(VoiceProfile, 1))
+def read_profile(profile_id: int | None = None, session: Session = Depends(get_session)) -> dict:
+    owner = resolve_profile(session, profile_id)
+    return _out(voice_for(session, owner.id))
 
 
 @router.put("")
-def write_profile(body: VoiceIn, session: Session = Depends(get_session)) -> dict:
+def write_profile(body: VoiceIn, profile_id: int | None = None, session: Session = Depends(get_session)) -> dict:
     low, high = round(body.low_midi), round(body.high_midi)  # whole semitones
     if not (24 <= low <= 108 and 24 <= high <= 108) or low >= high:
         raise UserFacingError("Faixa inválida: a nota mais grave deve ser menor que a mais aguda.")
-    profile = session.get(VoiceProfile, 1)
+    owner = resolve_profile(session, profile_id)
+    profile = voice_for(session, owner.id)
     if profile is None:
-        profile = VoiceProfile(id=1, low_midi=low, high_midi=high)
+        profile = VoiceProfile(profile_id=owner.id, low_midi=low, high_midi=high)
         session.add(profile)
     else:
         profile.low_midi, profile.high_midi = low, high

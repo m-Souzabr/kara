@@ -65,7 +65,7 @@ def test_reanalyze_and_match_endpoints(database):
 
     assert client.get(f"/api/songs/{sid}/match").json() == {"verdict": "unknown", "reason": "no_voice_profile"}
     with database.session_factory()() as s:
-        s.add(VoiceProfile(id=1, low_midi=60, high_midi=72))
+        s.add(VoiceProfile(profile_id=1, low_midi=60, high_midi=72))
         s.commit()
     m = client.get(f"/api/songs/{sid}/match").json()
     assert m["verdict"] == "shift" and m["suggested_shift"] == 3  # 57 -> 60

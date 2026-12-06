@@ -29,10 +29,10 @@ def _get_or_404(session: Session, song_id: str) -> Song:
     return song
 
 
-def _match_for(session: Session, song: Song) -> dict | None:
-    from ..services import pitch_match  # added in stage 6
+def _match_for(session: Session, song: Song, profile_id: int | None = None) -> dict | None:
+    from ..services import pitch_match
 
-    return pitch_match.match_for_song(session, song)
+    return pitch_match.match_for_song(session, song, profile_id)
 
 
 @router.post("/preview")
@@ -77,15 +77,15 @@ def create_song(body: schemas.SongCreate, session: Session = Depends(get_session
 
 
 @router.get("")
-def list_songs(session: Session = Depends(get_session)) -> list[schemas.SongOut]:
+def list_songs(profile_id: int | None = None, session: Session = Depends(get_session)) -> list[schemas.SongOut]:
     songs = session.query(Song).order_by(Song.created_at.desc()).all()
-    return [schemas.song_out(s, _match_for(session, s) if s.status == "ready" else None) for s in songs]
+    return [schemas.song_out(s, _match_for(session, s, profile_id) if s.status == "ready" else None) for s in songs]
 
 
 @router.get("/{song_id}")
-def get_song(song_id: str, session: Session = Depends(get_session)) -> schemas.SongDetail:
+def get_song(song_id: str, profile_id: int | None = None, session: Session = Depends(get_session)) -> schemas.SongDetail:
     song = _get_or_404(session, song_id)
-    return schemas.song_detail(song, _match_for(session, song) if song.status == "ready" else None)
+    return schemas.song_detail(song, _match_for(session, song, profile_id) if song.status == "ready" else None)
 
 
 @router.patch("/{song_id}")
@@ -189,7 +189,7 @@ def search_lyrics_again(song_id: str, session: Session = Depends(get_session)) -
 
 
 @router.post("/{song_id}/reanalyze")
-def reanalyze(song_id: str, session: Session = Depends(get_session)) -> schemas.SongDetail:
+def reanalyze(song_id: str, profile_id: int | None = None, session: Session = Depends(get_session)) -> schemas.SongDetail:
     """Re-run the pitch/key analysis ("Reanalisar tom")."""
     from ..services.analyze_step import run_analyzing_step
 
@@ -197,15 +197,46 @@ def reanalyze(song_id: str, session: Session = Depends(get_session)) -> schemas.
     if song.status != "ready" or not (song_dir(song_id) / "vocals.mp3").exists():
         raise UserFacingError("A música ainda não está pronta.")
     run_analyzing_step(session, song)
-    return schemas.song_detail(song, _match_for(session, song))
+    return schemas.song_detail(song, _match_for(session, song, profile_id))
+
+
+def _timing(song_id: str) -> dict:
+    from ..services import whisper_client
+    from ..services.analyze_step import load_notes
+
+    words = whisper_client.load_cached_words(song_dir(song_id))
+    return {
+        "notes": load_notes(song_id),  # None = analysed before contours existed (use "Reanalisar tom")
+        "words": [{"w": w.word.strip(), "s": w.start, "e": w.end} for w in words] if words else [],
+    }
+
+
+@router.get("/{song_id}/timing")
+def song_timing(song_id: str, session: Session = Depends(get_session)) -> dict:
+    """Sung-note contour and Whisper word times, for the lyrics highlight, pitch line and game mode."""
+    _get_or_404(session, song_id)
+    return _timing(song_id)
+
+
+@router.post("/{song_id}/words")
+def sync_words(song_id: str, session: Session = Depends(get_session)) -> dict:
+    """Get per-word times with Whisper (costs OpenAI credit once; cached in words.json)."""
+    from ..services.lyrics_step import _get_words
+    from ..services.whisper_client import transcribe_words
+
+    song = _get_or_404(session, song_id)
+    if song.status != "ready":
+        raise UserFacingError("A música ainda não está pronta.")
+    _get_words(song, transcribe_words)
+    return _timing(song_id)
 
 
 @router.get("/{song_id}/match")
-def song_match(song_id: str, session: Session = Depends(get_session)) -> dict:
+def song_match(song_id: str, profile_id: int | None = None, session: Session = Depends(get_session)) -> dict:
     from ..services import pitch_match
 
     song = _get_or_404(session, song_id)
-    return pitch_match.match_for_song(session, song) or {"verdict": "unknown", "reason": "no_voice_profile"}
+    return pitch_match.match_for_song(session, song, profile_id) or {"verdict": "unknown", "reason": "no_voice_profile"}
 
 
 @router.get("/{song_id}/stems/{stem}")

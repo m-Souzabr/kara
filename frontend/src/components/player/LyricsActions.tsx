@@ -11,6 +11,8 @@ import { usePlayer } from '@/store/player'
 /** Paste / transcribe actions for songs without (or with wrong) lyrics. */
 export function LyricsActions({ song, withTranscribe = true }: { song: SongDetail; withTranscribe?: boolean }) {
   const applySong = usePlayer((s) => s.applySong)
+  const hasWords = usePlayer((s) => (s.timing?.words.length ?? 0) > 0)
+  const syncWordTimes = usePlayer((s) => s.syncWordTimes)
   const [open, setOpen] = useState(false)
   const [text, setText] = useState('')
   const [busy, setBusy] = useState(false)
@@ -34,6 +36,26 @@ export function LyricsActions({ song, withTranscribe = true }: { song: SongDetai
         <Button variant="secondary" disabled={busy} onClick={() => setOpen(true)}>
           {song.lyrics?.length ? t.player.replaceLyrics : t.player.pasteLyrics}
         </Button>
+        {!withTranscribe && !!song.lyrics?.length && !hasWords && (
+          <Button
+            variant="secondary"
+            disabled={busy}
+            onClick={async () => {
+              setBusy(true)
+              try {
+                await syncWordTimes()
+                toast.success(t.karaoke.syncedWords)
+              } catch (e) {
+                toast.error((e as Error).message)
+              } finally {
+                setBusy(false)
+              }
+            }}
+          >
+            {busy && <Loader2 className="animate-spin" />}
+            {t.karaoke.syncWords}
+          </Button>
+        )}
         {withTranscribe && (
           <Button variant="secondary" disabled={busy} onClick={() => void run(() => transcribeLyrics(song.id))}>
             {busy && <Loader2 className="animate-spin" />}
