@@ -115,8 +115,19 @@ def patch_song(song_id: str, body: schemas.SongPatch, session: Session = Depends
 
 @router.delete("/{song_id}", status_code=204)
 def delete_song(song_id: str, session: Session = Depends(get_session)) -> None:
+    from ..models import PlaylistItem
+    from ..services.playlist_logic import compact_positions
+
     song = _get_or_404(session, song_id)
-    session.delete(song)  # playlist items go away via ON DELETE CASCADE
+    affected = {i.playlist_id for i in session.query(PlaylistItem).filter(PlaylistItem.song_id == song_id)}
+    session.query(PlaylistItem).filter(PlaylistItem.song_id == song_id).delete()
+    session.delete(song)
+    session.flush()
+    for pid in affected:  # keep positions 0..n-1 in every playlist that lost an item
+        items = session.query(PlaylistItem).filter(PlaylistItem.playlist_id == pid).order_by(PlaylistItem.position).all()
+        positions = compact_positions([i.id for i in items])
+        for item in items:
+            item.position = positions[item.id]
     session.commit()
     delete_song_files(song_id)
 

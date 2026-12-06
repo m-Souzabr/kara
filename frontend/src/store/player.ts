@@ -1,9 +1,12 @@
 import { create } from 'zustand'
+import { getSettings } from '@/api/settings'
 import { getSong, patchSong, searchLyricsAgain, type SongDetail, type StemName } from '@/api/songs'
-import { engine, loadSongBuffers } from '@/audio/engine'
+import { engine, loadSongBuffers, type LoadedSong } from '@/audio/engine'
+import { hasNext, hasPrevious, type QueueItem } from './queue'
 
 export type Mix = Record<StemName, number>
 export type PresetName = 'karaoke' | 'original' | 'guide' | 'noDrums'
+export type Phase = 'playing' | 'countdown' | 'end'
 
 export const PRESETS: Record<PresetName, (current: Mix) => Mix> = {
   karaoke: () => ({ vocals: 0, drums: 1, bass: 1, other: 1 }),
@@ -13,6 +16,11 @@ export const PRESETS: Record<PresetName, (current: Mix) => Mix> = {
 }
 
 type LoadState = 'idle' | 'loading' | 'ready' | 'error'
+interface OpenOptions {
+  autoplay?: boolean
+  /** Reload/restart even if this song is already loaded (playlist repeats). */
+  force?: boolean
+}
 
 interface PlayerState {
   song: SongDetail | null
@@ -23,7 +31,17 @@ interface PlayerState {
   mix: Mix
   lyricsOffsetMs: number
   muted: Record<StemName, boolean>
-  open: (id: string, opts?: { autoplay?: boolean }) => Promise<void>
+
+  // Playlist queue
+  playlistId: number | null
+  queue: QueueItem[]
+  queueIndex: number
+  phase: Phase
+  countdownLeft: number
+  countdownPaused: boolean
+  countdownSeconds: number
+
+  open: (id: string, opts?: OpenOptions) => Promise<void>
   togglePlay: () => Promise<void>
   seek: (seconds: number) => void
   seekBy: (delta: number) => void
@@ -35,11 +53,26 @@ interface PlayerState {
   findLyricsAgain: () => Promise<void>
   applySong: (song: SongDetail) => void
   close: () => void
+
+  startQueue: (playlistId: number, items: QueueItem[], startIndex: number) => Promise<void>
+  advance: () => Promise<void>
+  previous: () => Promise<void>
+  tickCountdown: () => void
+  toggleCountdownPause: () => void
+  skipCountdown: () => void
+  repeatQueue: () => Promise<void>
+  exitQueue: () => void
+  preloadNext: () => void
+  handleEnded: () => void
 }
 
 const NOT_MUTED: Record<StemName, boolean> = { vocals: false, drums: false, bass: false, other: false }
 let saveTimer: ReturnType<typeof setTimeout> | undefined
 let offsetTimer: ReturnType<typeof setTimeout> | undefined
+/** Only the current and the next song are kept in memory. */
+let preload: { id: string; promise: Promise<LoadedSong> } | null = null
+/** Incremented by every load so an older, slower open() can't clobber a newer one. */
+let openSeq = 0
 
 /** Mix changes are saved per song, debounced (~500 ms). */
 function scheduleSave(songId: string, mix: Mix) {
@@ -63,25 +96,45 @@ export const usePlayer = create<PlayerState>((set, get) => ({
   mix: { vocals: 0, drums: 1, bass: 1, other: 1 },
   lyricsOffsetMs: 0,
   muted: NOT_MUTED,
+  playlistId: null,
+  queue: [],
+  queueIndex: 0,
+  phase: 'playing',
+  countdownLeft: 0,
+  countdownPaused: false,
+  countdownSeconds: 10,
 
   async open(id, opts) {
-    if (get().song?.id === id && get().loadState === 'ready') {
-      if (opts?.autoplay) await get().togglePlay()
+    const state = get()
+    if (state.song?.id === id && state.loadState === 'ready') {
+      if (opts?.force) engine.seek(0)
+      if (opts?.autoplay || opts?.force) {
+        await engine.play()
+        set({ playing: engine.playing })
+      }
       return
     }
+    const seq = ++openSeq
     engine.unload()
     set({ song: null, loadState: 'loading', loadError: null, progress: 0, playing: false, muted: NOT_MUTED })
     try {
       const song = await getSong(id)
+      if (seq !== openSeq) return
       if (song.status !== 'ready') throw new Error('Esta música ainda não está pronta.')
-      const loaded = await loadSongBuffers(id, (done, total) => set({ progress: done / total }))
+      const preloaded = preload?.id === id ? preload.promise : null
+      preload = null
+      const loaded = await (preloaded ?? loadSongBuffers(id, (done, total) => set({ progress: done / total })))
+      if (seq !== openSeq) return
       engine.load(loaded)
-      engine.onEnded = () => set({ playing: false })
+      engine.onEnded = () => get().handleEnded()
       pushMixToEngine(song.mix, NOT_MUTED)
       set({ song, mix: song.mix, lyricsOffsetMs: song.lyrics_offset_ms, loadState: 'ready' })
-      if (opts?.autoplay) await get().togglePlay()
+      if (opts?.autoplay) {
+        await engine.play()
+        set({ playing: engine.playing })
+      }
     } catch (e) {
-      set({ loadState: 'error', loadError: (e as Error).message })
+      if (seq === openSeq) set({ loadState: 'error', loadError: (e as Error).message })
     }
   },
 
@@ -148,6 +201,92 @@ export const usePlayer = create<PlayerState>((set, get) => ({
 
   close() {
     engine.unload()
+    preload = null
     set({ song: null, loadState: 'idle', playing: false, progress: 0 })
+  },
+
+  // -- playlist queue ------------------------------------------------------
+  async startQueue(playlistId, items, startIndex) {
+    preload = null
+    // The queue must exist before the route changes, or the player page would start the song standalone.
+    set({ playlistId, queue: items, queueIndex: startIndex, phase: 'playing', countdownPaused: false })
+    try {
+      set({ countdownSeconds: (await getSettings()).countdown_seconds })
+    } catch {
+      /* keep the previous value */
+    }
+    await get().open(items[startIndex].song.id, { autoplay: true, force: true })
+  },
+
+  async advance() {
+    const { queue, queueIndex } = get()
+    if (!hasNext(queue, queueIndex)) {
+      set({ phase: 'end' })
+      return
+    }
+    const next = queueIndex + 1
+    set({ queueIndex: next, phase: 'playing', countdownPaused: false })
+    await get().open(queue[next].song.id, { autoplay: true, force: true })
+  },
+
+  async previous() {
+    const { queue, queueIndex } = get()
+    if (!hasPrevious(queueIndex)) return
+    const prev = queueIndex - 1
+    set({ queueIndex: prev, phase: 'playing' })
+    await get().open(queue[prev].song.id, { autoplay: true, force: true })
+  },
+
+  tickCountdown() {
+    const { countdownLeft, countdownPaused } = get()
+    if (countdownPaused) return
+    if (countdownLeft <= 1) {
+      set({ countdownLeft: 0 })
+      void get().advance()
+    } else {
+      set({ countdownLeft: countdownLeft - 1 })
+    }
+  },
+
+  toggleCountdownPause() {
+    set({ countdownPaused: !get().countdownPaused })
+  },
+
+  skipCountdown() {
+    void get().advance()
+  },
+
+  async repeatQueue() {
+    const { queue } = get()
+    if (!queue.length) return
+    set({ queueIndex: 0, phase: 'playing' })
+    await get().open(queue[0].song.id, { autoplay: true, force: true })
+  },
+
+  exitQueue() {
+    set({ playlistId: null, queue: [], queueIndex: 0, phase: 'playing', countdownPaused: false })
+  },
+
+  preloadNext() {
+    const { queue, queueIndex } = get()
+    if (!hasNext(queue, queueIndex)) return
+    const nextId = queue[queueIndex + 1].song.id
+    if (nextId === get().song?.id || preload?.id === nextId) return
+    const promise = loadSongBuffers(nextId)
+    promise.catch(() => {
+      if (preload?.id === nextId) preload = null
+    })
+    preload = { id: nextId, promise }
+  },
+
+  handleEnded() {
+    const { queue, queueIndex, countdownSeconds } = get()
+    set({ playing: false })
+    if (!queue.length) return
+    if (hasNext(queue, queueIndex)) {
+      set({ phase: 'countdown', countdownLeft: countdownSeconds, countdownPaused: false })
+    } else {
+      set({ phase: 'end' })
+    }
   },
 }))

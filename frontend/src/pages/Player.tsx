@@ -1,12 +1,15 @@
 import { ArrowLeft, Loader2 } from 'lucide-react'
 import { useEffect, useMemo } from 'react'
-import { Link, useParams } from 'react-router-dom'
+import { Link, useNavigate, useParams } from 'react-router-dom'
 import { LyricsView } from '@/components/player/LyricsView'
 import { LyricsActions } from '@/components/player/LyricsActions'
 import { LyricsOffset } from '@/components/player/LyricsOffset'
 import { Button } from '@/components/ui/button'
 import { MixPanel } from '@/components/player/MixPanel'
 import { Transport } from '@/components/player/Transport'
+import { CountdownScreen } from '@/components/CountdownScreen'
+import { EndScreen } from '@/components/EndScreen'
+import { QueuePanel } from '@/components/player/QueuePanel'
 import { Progress } from '@/components/ui/progress'
 import { engine } from '@/audio/engine'
 import { toggleFullscreen, usePosition, useShortcuts } from '@/hooks'
@@ -15,21 +18,40 @@ import { usePlayer } from '@/store/player'
 
 export function Player() {
   const { id } = useParams()
-  const { song, loadState, loadError, progress, playing, lyricsOffsetMs, open, togglePlay, seekBy, findLyricsAgain } = usePlayer()
+  const { song, loadState, loadError, progress, playing, lyricsOffsetMs, open, togglePlay, seekBy, findLyricsAgain, queue, queueIndex, phase, toggleCountdownPause, skipCountdown, preloadNext, exitQueue } = usePlayer()
+  const navigate = useNavigate()
 
+  // Route -> player. In queue mode the store drives playback; a different song id means standalone play.
   useEffect(() => {
-    if (id) void open(id)
-  }, [id, open])
+    if (!id) return
+    const st = usePlayer.getState()
+    if (st.queue[st.queueIndex]?.song.id === id) return
+    if (st.queue.length) st.exitQueue()
+    void open(id)
+  }, [id, open, exitQueue])
+
+  // Player -> route: keep the URL on the song being played when the queue advances.
+  useEffect(() => {
+    if (song && id && song.id !== id) navigate(`/tocar/${song.id}`, { replace: true })
+  }, [song, id, navigate])
 
   const position = usePosition(loadState === 'ready')
+  const duration = engine.duration
+
+  // Preload the next song once past ~50 % so the countdown ends without waiting.
+  const pastHalf = duration > 0 && position / duration > 0.5
+  useEffect(() => {
+    if (queue.length && pastHalf) preloadNext()
+  }, [queue.length, queueIndex, pastHalf, preloadNext])
+
   const handlers = useMemo(
-    () => ({
-      onSpace: () => void togglePlay(),
-      onLeft: () => seekBy(-5),
-      onRight: () => seekBy(5),
-      onFullscreen: toggleFullscreen,
-    }),
-    [togglePlay, seekBy],
+    () =>
+      phase === 'countdown'
+        ? { onSpace: toggleCountdownPause, onEnter: skipCountdown, onFullscreen: toggleFullscreen }
+        : phase === 'end'
+          ? {}
+          : { onSpace: () => void togglePlay(), onLeft: () => seekBy(-5), onRight: () => seekBy(5), onFullscreen: toggleFullscreen },
+    [phase, togglePlay, seekBy, toggleCountdownPause, skipCountdown],
   )
   useShortcuts(handlers)
 
@@ -52,6 +74,9 @@ export function Player() {
   }
 
   return (
+    <>
+    {phase === 'countdown' && <CountdownScreen />}
+    {phase === 'end' && <EndScreen />}
     <section className="flex h-[calc(100vh-6rem)] min-h-[40rem] flex-col gap-4">
       <div className="flex items-start gap-3">
         <Link to="/" aria-label={t.player.back} className="mt-1 text-muted-foreground hover:text-foreground"><ArrowLeft /></Link>
@@ -78,9 +103,11 @@ export function Player() {
           <LyricsActions song={song} withTranscribe={false} />
         </div>
       )}
-      <Transport position={position} duration={engine.duration} />
+      <Transport position={position} duration={duration} />
       <MixPanel />
+      <QueuePanel />
       <p className="text-center text-xs text-muted-foreground">{t.player.shortcuts}</p>
     </section>
+    </>
   )
 }

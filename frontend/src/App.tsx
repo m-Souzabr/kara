@@ -5,6 +5,8 @@ import { t } from '@/i18n/pt-BR'
 import { cn } from '@/lib/utils'
 import { Library } from '@/pages/Library'
 import { Placeholder } from '@/pages/Placeholder'
+import { PlaylistDetail } from '@/pages/PlaylistDetail'
+import { Playlists } from '@/pages/Playlists'
 import { Player } from '@/pages/Player'
 import { Settings } from '@/pages/Settings'
 
@@ -40,7 +42,8 @@ export default function App() {
           <Routes>
             <Route path="/" element={<Library />} />
             <Route path="/tocar/:id" element={<Player />} />
-            <Route path="/playlists" element={<Placeholder title={t.playlists.title}><p className="text-muted-foreground">{t.playlists.empty}</p></Placeholder>} />
+            <Route path="/playlists" element={<Playlists />} />
+            <Route path="/playlists/:id" element={<PlaylistDetail />} />
             <Route path="/minha-voz" element={<Placeholder title={t.myVoice.title} />} />
             <Route path="/configuracoes" element={<Settings />} />
           </Routes>

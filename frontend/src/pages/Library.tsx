@@ -3,6 +3,7 @@ import { useCallback, useEffect, useMemo, useState } from 'react'
 import { Link } from 'react-router-dom'
 import { toast } from 'sonner'
 import { deleteSong, listSongs, retrySong, type Song } from '@/api/songs'
+import { AddToPlaylistMenu } from '@/components/AddToPlaylistMenu'
 import { AddSongDialog } from '@/components/AddSongDialog'
 import { EditSongDialog } from '@/components/EditSongDialog'
 import { Button, buttonVariants } from '@/components/ui/button'
@@ -115,6 +116,7 @@ function SongRow({ song, onEdit, onDelete, onRetry }: { song: Song; onEdit: () =
         {song.status === 'ready' && (
           <Link to={`/tocar/${song.id}`} className={cn(buttonVariants({ size: 'sm' }))}><Play />{t.library.play}</Link>
         )}
+        {song.status === 'ready' && <AddToPlaylistMenu songId={song.id} />}
         {song.status === 'error' && <Button size="sm" onClick={onRetry}><RotateCw />{t.common.retry}</Button>}
         <Button size="icon" variant="ghost" aria-label={t.library.edit} onClick={onEdit}><Pencil /></Button>
         <Button size="icon" variant="ghost" aria-label={t.common.delete} onClick={onDelete}><Trash2 /></Button>
