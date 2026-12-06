@@ -65,3 +65,12 @@ def test_wait_for_polls_until_success_and_reports_failure():
     assert c.wait_for("p")["status"] == "succeeded"
     with pytest.raises(UserFacingError, match="falhou"):
         make(lambda r: httpx.Response(200, json={"status": "failed"})).wait_for("p")
+
+
+def test_download_decodes_data_uri(tmp_path):
+    import base64
+
+    client = ReplicateClient("tok", "m/x", client=httpx.Client(transport=httpx.MockTransport(lambda r: httpx.Response(500))))
+    dest = tmp_path / "a.bin"
+    client.download("data:audio/mpeg;base64," + base64.b64encode(b"abc" * 5000).decode(), dest)
+    assert dest.read_bytes() == b"abc" * 5000

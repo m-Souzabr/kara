@@ -110,7 +110,22 @@ class ReplicateClient:
         return urls
 
     def download(self, url: str, dest: Path) -> None:
-        """Download an output file (replicate.delivery URLs need no auth)."""
+        """Download an output file (replicate.delivery URLs need no auth).
+
+        Replicate may also inline small outputs as `data:` URIs (base64).
+        """
+        if url.startswith("data:"):
+            import base64
+            import binascii
+            from urllib.parse import unquote_to_bytes
+
+            header, _, payload = url.partition(",")
+            try:
+                data = base64.b64decode(payload) if header.endswith(";base64") else unquote_to_bytes(payload)
+            except (binascii.Error, ValueError) as exc:
+                raise UserFacingError("Uma faixa veio corrompida do Replicate. Tente novamente.") from exc
+            dest.write_bytes(data)
+            return
         try:
             with self._http.stream("GET", url, follow_redirects=True) as res:
                 if res.status_code >= 400:
