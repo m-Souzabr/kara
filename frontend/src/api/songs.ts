@@ -57,3 +57,15 @@ export const patchSong = (id: string, body: Partial<Pick<Song, 'title' | 'artist
 export const deleteSong = (id: string) => api<void>(`/songs/${id}`, { method: 'DELETE' })
 export const retrySong = (id: string) => api<Song>(`/songs/${id}/retry`, { method: 'POST' })
 export const stemUrl = (id: string, stem: StemName) => `/api/songs/${id}/stems/${stem}`
+
+export interface LyricLine {
+  t: number
+  text: string
+}
+
+export interface SongDetail extends Song {
+  lyrics: LyricLine[] | null
+  has_plain_lyrics: boolean
+}
+
+export const getSong = (id: string) => api<SongDetail>(`/songs/${id}`)

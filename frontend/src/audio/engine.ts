@@ -1,0 +1,213 @@
+/**
+ * Web Audio engine (plan section 9).
+ *
+ * One AudioContext for the whole app. Per song: 4 stem buffers -> per-stem gain
+ * -> master gain -> [optional pitch node] -> destination. All sources start in
+ * the same call with the same `when`, so stems never drift. Pause/resume use
+ * context.suspend()/resume(), which freezes currentTime for every source.
+ */
+import type { StemName } from '@/api/songs'
+import { stemUrl } from '@/api/songs'
+
+export const STEMS: StemName[] = ['vocals', 'drums', 'bass', 'other']
+export type StemBuffers = Record<StemName, AudioBuffer>
+
+export interface LoadedSong {
+  id: string
+  buffers: StemBuffers
+  duration: number
+}
+
+let sharedContext: AudioContext | null = null
+
+export function getAudioContext(): AudioContext {
+  sharedContext ??= new AudioContext({ latencyHint: 'playback' })
+  return sharedContext
+}
+
+/** Short smoothing so volume changes never click. */
+const GAIN_SMOOTHING_S = 0.02
+
+export async function loadSongBuffers(id: string, onProgress?: (done: number, total: number) => void): Promise<LoadedSong> {
+  const ctx = getAudioContext()
+  let done = 0
+  const entries = await Promise.all(
+    STEMS.map(async (stem) => {
+      const res = await fetch(stemUrl(id, stem))
+      if (!res.ok) throw new Error('Não foi possível baixar as faixas desta música.')
+      const buffer = await ctx.decodeAudioData(await res.arrayBuffer())
+      onProgress?.(++done, STEMS.length)
+      return [stem, buffer] as const
+    }),
+  )
+  const buffers = Object.fromEntries(entries) as StemBuffers
+  const duration = Math.min(...STEMS.map((s) => buffers[s].duration))
+  return { id, buffers, duration }
+}
+
+export class AudioEngine {
+  private song: LoadedSong | null = null
+  private gains = {} as Record<StemName, GainNode>
+  private master: GainNode | null = null
+  private pitchNode: AudioNode | null = null
+  private sources: AudioBufferSourceNode[] = []
+  private generation = 0
+  private startCtxTime = 0
+  private startOffset = 0
+  private volumes: Record<StemName, number> = { vocals: 0, drums: 1, bass: 1, other: 1 }
+  private muted: Record<StemName, boolean> = { vocals: false, drums: false, bass: false, other: false }
+  playing = false
+  onEnded: (() => void) | null = null
+
+  get duration(): number {
+    return this.song?.duration ?? 0
+  }
+
+  get loadedId(): string | null {
+    return this.song?.id ?? null
+  }
+
+  /** Install a song (stopping whatever was playing). Playback starts paused at 0. */
+  load(song: LoadedSong): void {
+    this.unload()
+    const ctx = getAudioContext()
+    this.song = song
+    this.master = ctx.createGain()
+    for (const stem of STEMS) {
+      const g = ctx.createGain()
+      g.gain.value = this.effectiveVolume(stem)
+      g.connect(this.master)
+      this.gains[stem] = g
+    }
+    this.routeOutput()
+    this.startOffset = 0
+  }
+
+  unload(): void {
+    this.stopSources()
+    this.master?.disconnect()
+    for (const g of Object.values(this.gains)) g.disconnect()
+    this.master = null
+    this.gains = {} as Record<StemName, GainNode>
+    this.song = null
+    this.playing = false
+    this.startOffset = 0
+  }
+
+  /** Current position in seconds. */
+  position(): number {
+    if (!this.song) return 0
+    if (this.sources.length === 0) return this.startOffset
+    const pos = this.startOffset + (getAudioContext().currentTime - this.startCtxTime)
+    return Math.min(Math.max(pos, this.startOffset), this.song.duration)
+  }
+
+  async play(): Promise<void> {
+    if (!this.song) return
+    const ctx = getAudioContext()
+    if (this.sources.length === 0) {
+      const from = this.startOffset >= this.song.duration - 0.05 ? 0 : this.startOffset
+      this.startSources(from)
+    }
+    await ctx.resume()
+    this.playing = true
+  }
+
+  async pause(): Promise<void> {
+    if (!this.song || !this.playing) return
+    this.playing = false
+    await getAudioContext().suspend()
+  }
+
+  async toggle(): Promise<void> {
+    if (this.playing) await this.pause()
+    else await this.play()
+  }
+
+  /** AudioBufferSourceNodes cannot seek: recreate all four at the new offset. */
+  seek(seconds: number): void {
+    if (!this.song) return
+    const t = Math.min(Math.max(seconds, 0), this.song.duration)
+    this.stopSources()
+    this.startOffset = t
+    this.startSources(t)
+  }
+
+  setVolume(stem: StemName, value: number): void {
+    this.volumes[stem] = value
+    this.applyGain(stem)
+  }
+
+  setMuted(stem: StemName, muted: boolean): void {
+    this.muted[stem] = muted
+    this.applyGain(stem)
+  }
+
+  /** Insert (or remove with null) a node between master and destination, e.g. the pitch shifter. */
+  setPitchNode(node: AudioNode | null): void {
+    this.pitchNode = node
+    this.routeOutput()
+  }
+
+  private effectiveVolume(stem: StemName): number {
+    return this.muted[stem] ? 0 : this.volumes[stem]
+  }
+
+  private applyGain(stem: StemName): void {
+    const g = this.gains[stem]
+    if (!g) return
+    const ctx = getAudioContext()
+    g.gain.setTargetAtTime(this.effectiveVolume(stem), ctx.currentTime, GAIN_SMOOTHING_S)
+  }
+
+  private routeOutput(): void {
+    if (!this.master) return
+    const ctx = getAudioContext()
+    this.master.disconnect()
+    if (this.pitchNode) {
+      this.master.connect(this.pitchNode)
+    } else {
+      this.master.connect(ctx.destination)
+    }
+  }
+
+  private startSources(offset: number): void {
+    if (!this.song) return
+    const ctx = getAudioContext()
+    const generation = ++this.generation
+    const when = ctx.currentTime + 0.05
+    this.sources = STEMS.map((stem) => {
+      const src = ctx.createBufferSource()
+      src.buffer = this.song!.buffers[stem]
+      src.connect(this.gains[stem])
+      src.start(when, offset)
+      return src
+    })
+    this.startCtxTime = when
+    this.startOffset = offset
+    // With 4 sources in lockstep, the first one ending means the song ended.
+    this.sources[0].onended = () => {
+      if (generation !== this.generation) return // superseded by a seek/stop
+      this.playing = false
+      this.sources = []
+      this.startOffset = this.song?.duration ?? 0
+      this.onEnded?.()
+    }
+  }
+
+  private stopSources(): void {
+    this.generation++
+    for (const src of this.sources) {
+      src.onended = null
+      try {
+        src.stop()
+      } catch {
+        /* already stopped */
+      }
+      src.disconnect()
+    }
+    this.sources = []
+  }
+}
+
+export const engine = new AudioEngine()
