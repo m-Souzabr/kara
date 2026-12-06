@@ -1,0 +1,34 @@
+/* Single source of design tokens (plan section 8.0). Dark theme only. */
+:root {
+  --background: #0b0b12;
+  --surface: #14141f;
+  --surface-raised: #1d1d2c;
+  --border: #2a2a3d;
+  --foreground: #f5f5fa;
+  --muted-foreground: #8b8ba3;
+  --accent: #a855f7;
+  --accent-foreground: #ffffff;
+  --success: #22c55e;
+  --warning: #f59e0b;
+  --danger: #ef4444;
+  --radius: 0.75rem;
+
+  /* Karaoke lyric size */
+  --lyric-size: clamp(2rem, 4.5vw, 4.5rem);
+
+  /* shadcn/ui semantic aliases, all derived from the tokens above */
+  --card: var(--surface);
+  --card-foreground: var(--foreground);
+  --popover: var(--surface-raised);
+  --popover-foreground: var(--foreground);
+  --primary: var(--accent);
+  --primary-foreground: var(--accent-foreground);
+  --secondary: var(--surface-raised);
+  --secondary-foreground: var(--foreground);
+  --muted: var(--surface);
+  --hover: var(--surface-raised);
+  --hover-foreground: var(--foreground);
+  --destructive: var(--danger);
+  --input: var(--border);
+  --ring: var(--accent);
+}

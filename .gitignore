@@ -221,3 +221,9 @@ __marimo__/
 
 # Streamlit
 .streamlit/secrets.toml
+
+# Karaoke app
+data/
+node_modules/
+frontend/dist/
+*.tsbuildinfo
