@@ -71,6 +71,8 @@ cd backend; uv sync; uv run python -m app.main
 
 Abra **http://127.0.0.1:8000**.
 
+Os comandos do backend precisam rodar dentro de `backend/`. Da raiz do repositório, use `uv run --directory backend python -m app.main`.
+
 ### Desenvolvimento (com recarga automática)
 
 ```bash
