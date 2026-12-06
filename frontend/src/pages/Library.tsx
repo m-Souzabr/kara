@@ -14,6 +14,7 @@ import { formatDuration } from '@/lib/format'
 import { cn } from '@/lib/utils'
 import { formatRange } from '@/pitch/notes'
 import { t } from '@/i18n/pt-BR'
+import { usePlayer } from '@/store/player'
 
 const STEP_ORDER = ['downloading', 'separating', 'lyrics', 'aligning', 'analyzing']
 
@@ -49,6 +50,7 @@ export function Library() {
     if (!window.confirm(t.library.confirmDelete)) return
     try {
       await deleteSong(song.id)
+      usePlayer.getState().removeSong(song.id) // stop playback / drop from the queue
       await refresh()
     } catch (e) {
       toast.error((e as Error).message)

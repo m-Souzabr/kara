@@ -152,6 +152,11 @@ export const t = {
   },
   settings: {
     title: 'Configurações',
+    playback: 'Reprodução e biblioteca',
+    countdown: 'Duração da contagem entre músicas (segundos, 3 a 30)',
+    vocalsVolume: 'Volume padrão da voz ao adicionar música (%)',
+    maxDuration: 'Duração máxima de música (minutos)',
+    saved: 'Configurações salvas.',
     environment: 'Estado do ambiente',
     replicate: 'Replicate configurado',
     openai: 'OpenAI configurada',
@@ -159,6 +164,10 @@ export const t = {
     ytdlp: 'Versão do yt-dlp',
     yes: 'Sim',
     no: 'Não',
+    fixReplicate: 'Configure REPLICATE_API_TOKEN no arquivo .env (necessário para adicionar músicas).',
+    fixOpenai: 'Configure OPENAI_API_KEY no arquivo .env (necessário só para sincronizar letras sem marcação de tempo).',
+    fixFfmpeg: 'Instale o ffmpeg (veja o README).',
+    updateYtdlp: 'Se o download falhar, atualize o yt-dlp: uv sync -U (ou pip install -U yt-dlp).',
     personalUse:
       'Uso estritamente pessoal. Baixar áudio do YouTube pode contrariar os termos do serviço; use por sua conta e risco.',
   },

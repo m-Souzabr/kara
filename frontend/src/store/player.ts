@@ -64,6 +64,7 @@ interface PlayerState {
   skipCountdown: () => void
   repeatQueue: () => Promise<void>
   exitQueue: () => void
+  removeSong: (songId: string) => void
   preloadNext: () => void
   handleEnded: () => void
 }
@@ -280,6 +281,21 @@ export const usePlayer = create<PlayerState>((set, get) => ({
 
   exitQueue() {
     set({ playlistId: null, queue: [], queueIndex: 0, phase: 'playing', countdownPaused: false })
+  },
+
+  /** A song was deleted: stop if it is playing, otherwise drop it from the queue. */
+  removeSong(songId) {
+    const { song, queue, queueIndex } = get()
+    if (song?.id === songId) {
+      get().exitQueue()
+      get().close()
+      return
+    }
+    if (!queue.some((q) => q.song.id === songId)) return
+    const current = queue[queueIndex]
+    const next = queue.filter((q) => q.song.id !== songId)
+    set({ queue: next, queueIndex: Math.max(0, current ? next.findIndex((q) => q.itemId === current.itemId) : 0) })
+    if (preload?.id === songId) preload = null
   },
 
   preloadNext() {
